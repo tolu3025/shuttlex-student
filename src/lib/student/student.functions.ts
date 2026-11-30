@@ -395,3 +395,108 @@ export const cancelStudentRide = createServerFn({ method: "POST" })
 
     return { cancelled: true };
   });
+
+export const payPendingRide = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((v: unknown) => z.object({ rideId: z.uuid() }).parse(v))
+  .handler(async ({ data, context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { getStudentWallet, updateStudentWallet } = await import("./dispatch.server");
+
+    const uid = context.userId;
+    const { data: ride, error } = await supabaseAdmin
+      .from("rides")
+      .select("id,rider_id,status,fare_kobo,currency,payment_status,pickup,destination")
+      .eq("id", data.rideId)
+      .eq("student_id", uid)
+      .maybeSingle();
+
+    if (error || !ride) throw new Error("Ride not found.");
+    if (["CANCELLED", "EXPIRED"].includes(ride.status)) {
+      throw new Error("Cancelled or expired rides do not require payment.");
+    }
+
+    let nextWalletKobo: number | undefined;
+    if (ride.payment_status !== "PAID") {
+      const wallet = await getStudentWallet(uid);
+      if (wallet.walletKobo < ride.fare_kobo) {
+        throw new Error(
+          `Insufficient wallet balance (${money(wallet.walletKobo)}). Deposit at least ${money(ride.fare_kobo - wallet.walletKobo)} to pay for this ride.`,
+        );
+      }
+
+      const updatedWallet = await updateStudentWallet(
+        uid,
+        wallet.walletKobo - ride.fare_kobo,
+        {
+          id: randomUUID(),
+          type: "ride_payment",
+          amount_kobo: ride.fare_kobo,
+          label: `Settled ride: ${ride.pickup} → ${ride.destination}`,
+          created_at: new Date().toISOString(),
+        },
+        wallet.appMetadata,
+        wallet.transactions,
+      );
+      nextWalletKobo = updatedWallet.walletKobo;
+
+      const { error: paymentError } = await supabaseAdmin.from("payments").upsert(
+        {
+          ride_id: ride.id,
+          provider_reference: `wallet_${ride.id}`,
+          amount_kobo: ride.fare_kobo,
+          currency: ride.currency,
+          status: "PAID",
+          confirmed_at: new Date().toISOString(),
+        },
+        { onConflict: "provider_reference" },
+      );
+
+      if (paymentError) {
+        await updateStudentWallet(
+          uid,
+          updatedWallet.walletKobo + ride.fare_kobo,
+          {
+            id: randomUUID(),
+            type: "ride_refund",
+            amount_kobo: ride.fare_kobo,
+            label: "Refund: pending payment record failed",
+            created_at: new Date().toISOString(),
+          },
+          wallet.appMetadata,
+          updatedWallet.transactions,
+        );
+        throw new Error("Unable to record ride payment. Please retry.");
+      }
+
+      await supabaseAdmin
+        .from("rides")
+        .update({ payment_status: "PAID" })
+        .eq("id", ride.id)
+        .eq("student_id", uid);
+    }
+
+    if (ride.rider_id) {
+      await supabaseAdmin.from("earnings_ledger").upsert(
+        {
+          rider_id: ride.rider_id,
+          ride_id: ride.id,
+          amount_kobo: ride.fare_kobo,
+          settled: true,
+        },
+        { onConflict: "ride_id" },
+      );
+    }
+
+    const nextStatus =
+      ride.status === "COMPLETED_PENDING_PAYMENT" ? "COMPLETED" : ride.status;
+    if (nextStatus !== ride.status) {
+      await supabaseAdmin.from("rides").update({ status: nextStatus }).eq("id", ride.id);
+    }
+
+    return {
+      paid: true,
+      status: nextStatus,
+      walletKobo: nextWalletKobo,
+    };
+  });

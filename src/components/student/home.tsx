@@ -37,6 +37,7 @@ import {
   depositStudentWallet,
   estimateStudentRoute,
   getStudentState,
+  payPendingRide,
   repingStudentRide,
   requestStudentRide,
 } from "@/lib/student/student.functions";
@@ -90,6 +91,7 @@ export function StudentHome() {
   const requestRide = useServerFn(requestStudentRide);
   const repingRide = useServerFn(repingStudentRide);
   const cancelRide = useServerFn(cancelStudentRide);
+  const payPending = useServerFn(payPendingRide);
 
   function applyUserMetadata(u: User | null) {
     if (!u) return;
@@ -351,6 +353,27 @@ export function StudentHome() {
     }
   }
 
+  async function handlePayPending(rideId: string, fareKobo: number) {
+    setError("");
+    setInfo("");
+    if (walletKobo < fareKobo) {
+      setDepositAmount(String(Math.max(100, Math.ceil((fareKobo - walletKobo) / 100))));
+      setShowDeposit(true);
+      setError(`Deposit at least ${money(fareKobo - walletKobo)} to settle this ride.`);
+      return;
+    }
+    setBusy(true);
+    try {
+      await payPending({ data: { rideId } });
+      setInfo("Payment confirmed and rider credited!");
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Unable to process pending payment.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleCancel() {
     if (!activeRide) return;
     setBusy(true);
@@ -597,24 +620,39 @@ export function StudentHome() {
                 </p>
               ) : (
                 <div className="mt-3 space-y-2">
-                  {history.map((item) => (
-                    <div
-                      key={item.id}
-                      className="flex items-center justify-between rounded-xl border border-slate-100 bg-slate-50/70 p-3 text-xs"
-                    >
-                      <div className="min-w-0 pr-2">
-                        <p className="truncate font-semibold text-slate-900">
-                          {item.pickup} → {item.destination}
-                        </p>
-                        <p className="mt-0.5 capitalize text-slate-500">
-                          {label(item.status)} · {new Date(item.created_at).toLocaleDateString()}
-                        </p>
+                  {history.map((item) => {
+                    const needsPayment =
+                      !["CANCELLED", "EXPIRED"].includes(item.status) &&
+                      item.payment_status !== "PAID" &&
+                      item.payment_status !== "REFUNDED";
+                    return (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50/70 p-3 text-xs"
+                      >
+                        <div className="min-w-0 pr-2">
+                          <p className="truncate font-semibold text-slate-900">
+                            {item.pickup} → {item.destination}
+                          </p>
+                          <p className="mt-0.5 capitalize text-slate-500">
+                            {label(item.status)} · {new Date(item.created_at).toLocaleDateString()}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-2">
+                          {needsPayment && (
+                            <Button
+                              size="sm"
+                              disabled={busy}
+                              onClick={() => void handlePayPending(item.id, item.fare_kobo)}
+                            >
+                              Pay
+                            </Button>
+                          )}
+                          <span className="font-bold text-primary">{money(item.fare_kobo)}</span>
+                        </div>
                       </div>
-                      <span className="shrink-0 font-bold text-primary">
-                        {money(item.fare_kobo)}
-                      </span>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </section>
@@ -763,7 +801,7 @@ export function StudentHome() {
                 )}
 
                 {activeRide.status === "COMPLETED_PENDING_PAYMENT" && (
-                  <div className="space-y-1 rounded-xl border border-primary/30 bg-primary/5 p-3 text-xs">
+                  <div className="space-y-2 rounded-xl border border-primary/30 bg-primary/5 p-3 text-xs">
                     <div className="flex items-center gap-1.5 font-bold text-primary">
                       <CheckCircle2 size={15} />
                       Arrived at destination!
@@ -772,6 +810,19 @@ export function StudentHome() {
                       Fare: <strong>{money(activeRide.fare_kobo)}</strong> · Payment status:{" "}
                       <span className="capitalize">{label(activeRide.payment_status)}</span>
                     </p>
+                    <Button
+                      className="primary-action w-full"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() =>
+                        void handlePayPending(activeRide.id, activeRide.fare_kobo)
+                      }
+                    >
+                      {busy ? <LoaderCircle className="animate-spin" size={14} /> : <Wallet size={14} />}
+                      {activeRide.payment_status === "PAID"
+                        ? "Confirm & Credit Rider"
+                        : `Pay Pending Ride · ${money(activeRide.fare_kobo)}`}
+                    </Button>
                   </div>
                 )}
 
