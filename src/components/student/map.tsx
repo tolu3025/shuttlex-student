@@ -73,25 +73,57 @@ function createRiderMarkerElement() {
   wrap.style.flexDirection = "column";
   wrap.style.alignItems = "center";
 
-  const badge = document.createElement("div");
-  badge.style.display = "flex";
-  badge.style.alignItems = "center";
-  badge.style.justifyContent = "center";
-  badge.style.padding = "4px 8px";
-  badge.style.borderRadius = "9999px";
-  badge.style.background = "#12965d";
-  badge.style.color = "#ffffff";
-  badge.style.fontSize = "11px";
-  badge.style.fontWeight = "800";
-  badge.style.border = "2px solid #ffffff";
-  badge.style.boxShadow = "0 4px 12px rgba(18, 150, 93, 0.45)";
-  badge.textContent = "Rider";
+  // Uber-style circular location pin with directional navigation icon
+  const pin = document.createElement("div");
+  pin.style.display = "flex";
+  pin.style.alignItems = "center";
+  pin.style.justifyContent = "center";
+  pin.style.width = "34px";
+  pin.style.height = "34px";
+  pin.style.borderRadius = "50%";
+  pin.style.background = "#0f172a";
+  pin.style.color = "#ffffff";
+  pin.style.border = "2.5px solid #ffffff";
+  pin.style.boxShadow = "0 4px 14px rgba(15, 23, 42, 0.45)";
+  pin.innerHTML =
+    '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2L4.5 20.29l.71.71L12 18l6.79 3 .71-.71z"/></svg>';
 
-  wrap.appendChild(badge);
+  const stem = document.createElement("div");
+  stem.style.width = "3px";
+  stem.style.height = "7px";
+  stem.style.background = "#0f172a";
+  stem.style.borderRadius = "0 0 2px 2px";
+  stem.style.marginTop = "-1px";
+
+  wrap.appendChild(pin);
+  wrap.appendChild(stem);
   return wrap;
 }
 
 function createTargetMarkerElement(label: string) {
+  if (label === "P") {
+    // Student location dot (Uber/Google Maps style dot with soft halo)
+    const halo = document.createElement("div");
+    halo.style.display = "flex";
+    halo.style.alignItems = "center";
+    halo.style.justifyContent = "center";
+    halo.style.width = "28px";
+    halo.style.height = "28px";
+    halo.style.borderRadius = "50%";
+    halo.style.background = "rgba(18, 150, 93, 0.22)";
+
+    const dot = document.createElement("div");
+    dot.style.width = "14px";
+    dot.style.height = "14px";
+    dot.style.borderRadius = "50%";
+    dot.style.background = "#12965d";
+    dot.style.border = "2.5px solid #ffffff";
+    dot.style.boxShadow = "0 2px 8px rgba(0, 0, 0, 0.3)";
+
+    halo.appendChild(dot);
+    return halo;
+  }
+
   const el = document.createElement("div");
   el.style.display = "flex";
   el.style.alignItems = "center";
