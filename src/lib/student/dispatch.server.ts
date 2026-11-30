@@ -1,0 +1,296 @@
+import { createHash, createSign, randomInt } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { z } from "zod";
+import { supabaseAdmin } from "@/integrations/supabase/client.server";
+import { estimateDurationSeconds, haversineMeters, money, type Row } from "./model";
+
+const OFFER_TTL_MS = 45_000;
+
+export function generateTripPin(): string {
+  return String(randomInt(1000, 10000));
+}
+
+export function hashTripPin(rideId: string, pin: string): string {
+  return createHash("sha256").update(`${rideId}:${pin}`, "utf8").digest("hex");
+}
+
+export async function computeRouteMetrics(
+  pickupLat: number,
+  pickupLng: number,
+  destinationLat: number,
+  destinationLng: number,
+): Promise<{
+  distanceMeters: number;
+  durationSeconds: number;
+  encodedPolyline: string | null;
+}> {
+  const key = process.env["GOOGLE_MAPS_API_KEY"];
+  const auth = process.env["LOVABLE_API_KEY"];
+
+  if (key && auth) {
+    try {
+      const response = await fetch(
+        "https://connector-gateway.lovable.dev/google_maps/routes/directions/v2:computeRoutes",
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${auth}`,
+            "X-Connection-Api-Key": key,
+            "Content-Type": "application/json",
+            "X-Goog-FieldMask":
+              "routes.distanceMeters,routes.duration,routes.polyline.encodedPolyline",
+          },
+          body: JSON.stringify({
+            origin: { location: { latLng: { latitude: pickupLat, longitude: pickupLng } } },
+            destination: {
+              location: { latLng: { latitude: destinationLat, longitude: destinationLng } },
+            },
+            travelMode: "DRIVE",
+          }),
+        },
+      );
+      if (response.ok) {
+        const json = (await response.json()) as {
+          routes?: Array<{
+            distanceMeters?: number;
+            duration?: string;
+            polyline?: { encodedPolyline?: string };
+          }>;
+        };
+        const route = json.routes?.[0];
+        if (route?.distanceMeters && route.duration) {
+          const seconds = Math.round(Number.parseFloat(route.duration.replace("s", "")));
+          if (Number.isFinite(seconds) && seconds > 0) {
+            return {
+              distanceMeters: Math.round(route.distanceMeters),
+              durationSeconds: seconds,
+              encodedPolyline: route.polyline?.encodedPolyline ?? null,
+            };
+          }
+        }
+      }
+    } catch {
+      // Fall back to Haversine estimate when Maps connector is unavailable.
+    }
+  }
+
+  const distanceMeters = haversineMeters(pickupLat, pickupLng, destinationLat, destinationLng);
+  return {
+    distanceMeters,
+    durationSeconds: estimateDurationSeconds(distanceMeters),
+    encodedPolyline: null,
+  };
+}
+
+const serviceAccountSchema = z.object({
+  project_id: z.string().min(1),
+  client_email: z.string().email(),
+  private_key: z.string().min(1),
+});
+
+function readServiceAccount() {
+  try {
+    const raw = process.env["FIREBASE_SERVICE_ACCOUNT_JSON"];
+    if (raw) return serviceAccountSchema.parse(JSON.parse(raw));
+    const filePath = process.env["FIREBASE_SERVICE_ACCOUNT_PATH"];
+    if (filePath) return serviceAccountSchema.parse(JSON.parse(readFileSync(filePath, "utf8")));
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+async function getFirebaseAccessToken(sa: z.infer<typeof serviceAccountSchema>) {
+  const now = Math.floor(Date.now() / 1000);
+  const b64 = (obj: unknown) => Buffer.from(JSON.stringify(obj)).toString("base64url");
+  const unsigned = `${b64({ alg: "RS256", typ: "JWT" })}.${b64({
+    iss: sa.client_email,
+    scope: "https://www.googleapis.com/auth/firebase.messaging",
+    aud: "https://oauth2.googleapis.com/token",
+    iat: now,
+    exp: now + 3600,
+  })}`;
+  const signer = createSign("RSA-SHA256");
+  signer.update(unsigned);
+  const signature = signer.sign(sa.private_key.replaceAll("\\n", "\n"), "base64url");
+  const res = await fetch("https://oauth2.googleapis.com/token", {
+    method: "POST",
+    headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer",
+      assertion: `${unsigned}.${signature}`,
+    }),
+  });
+  if (!res.ok) return null;
+  const json = (await res.json()) as { access_token?: string };
+  return json.access_token ?? null;
+}
+
+async function sendRidePushPings(riderIds: string[], ride: Row<"rides">) {
+  if (riderIds.length === 0) return;
+  const sa = readServiceAccount();
+  const key = process.env["FIREBASE_MESSAGING_API_KEY"];
+  const lovable = process.env["LOVABLE_API_KEY"];
+  if (!sa && !(key && lovable)) return;
+
+  const { data: subs } = await supabaseAdmin
+    .from("push_subscriptions")
+    .select("rider_id,device_id,token")
+    .in("rider_id", riderIds)
+    .eq("active", true);
+  if (!subs || subs.length === 0) return;
+
+  const accessToken = sa ? await getFirebaseAccessToken(sa) : null;
+  if (sa && !accessToken) return;
+
+  const endpoint = sa
+    ? `https://fcm.googleapis.com/v1/projects/${encodeURIComponent(sa.project_id)}/messages:send`
+    : "https://connector-gateway.lovable.dev/firebase_messaging/v1/projects/_/messages:send";
+
+  const headers: Record<string, string> = sa
+    ? { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" }
+    : {
+        Authorization: `Bearer ${lovable}`,
+        "X-Connection-Api-Key": key ?? "",
+        "Content-Type": "application/json",
+      };
+
+  await Promise.allSettled(
+    subs.map(async (sub) => {
+      const response = await fetch(endpoint, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({
+          message: {
+            token: sub.token,
+            notification: {
+              title: "New ShuttleX ride request",
+              body: `${ride.pickup} → ${ride.destination} · ${money(ride.fare_kobo)}`,
+            },
+            data: { path: "/", kind: "ride_offer", rideId: ride.id },
+            webpush: {
+              headers: { Urgency: "high" },
+              notification: {
+                icon: "/icons/icon-192.png",
+                tag: `ride-offer-${ride.id}`,
+                requireInteraction: true,
+              },
+            },
+          },
+        }),
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        if (JSON.stringify(body).includes("UNREGISTERED")) {
+          await supabaseAdmin
+            .from("push_subscriptions")
+            .update({ active: false })
+            .eq("rider_id", sub.rider_id)
+            .eq("device_id", sub.device_id);
+        }
+      }
+    }),
+  );
+}
+
+/**
+ * Finds all eligible online riders (matching `rider_is_available` SQL rules),
+ * creates/refreshes `ride_offers` rows so the riders app receives the realtime ping,
+ * updates the ride to `OFFERED`, and dispatches FCM push pings.
+ */
+export async function dispatchOffersForRide(
+  ride: Row<"rides">,
+  excludeStudentId: string,
+): Promise<number> {
+  const nowIso = new Date().toISOString();
+  const heartbeatCutoff = new Date(Date.now() - 45_000).toISOString();
+
+  const { data: sessions, error: sessError } = await supabaseAdmin
+    .from("rider_sessions")
+    .select("rider_id,latitude,longitude,last_heartbeat,expires_at")
+    .eq("online", true)
+    .eq("gps_ok", true)
+    .eq("push_ok", true)
+    .gt("last_heartbeat", heartbeatCutoff)
+    .gt("expires_at", nowIso);
+
+  if (sessError || !sessions || sessions.length === 0) {
+    return 0;
+  }
+
+  const candidateIds = Array.from(
+    new Set(sessions.map((s) => s.rider_id).filter((id) => id !== excludeStudentId)),
+  );
+  if (candidateIds.length === 0) return 0;
+
+  const [{ data: approvedProfiles }, { data: busyRides }] = await Promise.all([
+    supabaseAdmin
+      .from("profiles")
+      .select("id")
+      .in("id", candidateIds)
+      .eq("status", "approved"),
+    supabaseAdmin
+      .from("rides")
+      .select("rider_id")
+      .in("rider_id", candidateIds)
+      .in("status", ["ACCEPTED", "ARRIVING_AT_PICKUP", "ARRIVED_AT_PICKUP", "IN_PROGRESS"]),
+  ]);
+
+  const approvedSet = new Set((approvedProfiles ?? []).map((p) => p.id));
+  const busySet = new Set((busyRides ?? []).map((r) => r.rider_id).filter(Boolean));
+
+  const eligibleSessions = sessions
+    .filter((s) => approvedSet.has(s.rider_id) && !busySet.has(s.rider_id))
+    .map((s) => ({
+      riderId: s.rider_id,
+      pickupDistanceMeters:
+        s.latitude !== null && s.longitude !== null
+          ? haversineMeters(s.latitude, s.longitude, ride.pickup_lat, ride.pickup_lng)
+          : null,
+    }))
+    .sort(
+      (a, b) =>
+        (a.pickupDistanceMeters ?? Number.MAX_SAFE_INTEGER) -
+        (b.pickupDistanceMeters ?? Number.MAX_SAFE_INTEGER),
+    );
+
+  if (eligibleSessions.length === 0) return 0;
+
+  const expiresAt = new Date(Date.now() + OFFER_TTL_MS).toISOString();
+  const rows = eligibleSessions.map((s) => ({
+    ride_id: ride.id,
+    rider_id: s.riderId,
+    expires_at: expiresAt,
+    response: "pending" as const,
+    pickup: ride.pickup,
+    destination: ride.destination,
+    fare_kobo: ride.fare_kobo,
+    pickup_distance_meters: s.pickupDistanceMeters,
+    distance_meters: ride.distance_meters,
+    duration_seconds: ride.duration_seconds,
+    student_name: ride.student_name,
+  }));
+
+  const { error: offerError } = await supabaseAdmin
+    .from("ride_offers")
+    .upsert(rows, { onConflict: "ride_id,rider_id" });
+
+  if (offerError) {
+    throw new Error(`Unable to ping riders: ${offerError.message}`);
+  }
+
+  if (ride.status === "REQUESTED") {
+    await supabaseAdmin
+      .from("rides")
+      .update({ status: "OFFERED" })
+      .eq("id", ride.id)
+      .eq("status", "REQUESTED");
+  }
+
+  void sendRidePushPings(
+    eligibleSessions.map((s) => s.riderId),
+    ride,
+  );
+
+  return eligibleSessions.length;
+}
