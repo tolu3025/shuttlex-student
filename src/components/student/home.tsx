@@ -35,12 +35,15 @@ import {
 } from "@/lib/student/model";
 import {
   cancelStudentRide,
+  confirmCashPayment,
   depositStudentWallet,
   estimateStudentRoute,
   getStudentState,
+  initiateFlutterwaveDeposit,
   payPendingRide,
   repingStudentRide,
   requestStudentRide,
+  verifyFlutterwaveDeposit,
 } from "@/lib/student/student.functions";
 import { StudentAuth } from "./auth";
 import { StudentMap, type LatLng } from "./map";
@@ -90,11 +93,14 @@ export function StudentHome() {
 
   const fetchState = useServerFn(getStudentState);
   const depositWallet = useServerFn(depositStudentWallet);
+  const startFlwDeposit = useServerFn(initiateFlutterwaveDeposit);
+  const verifyFlwDeposit = useServerFn(verifyFlutterwaveDeposit);
   const estimateRoute = useServerFn(estimateStudentRoute);
   const requestRide = useServerFn(requestStudentRide);
   const repingRide = useServerFn(repingStudentRide);
   const cancelRide = useServerFn(cancelStudentRide);
   const payPending = useServerFn(payPendingRide);
+  const confirmCash = useServerFn(confirmCashPayment);
 
   function applyUserMetadata(u: User | null) {
     if (!u) return;
@@ -175,6 +181,39 @@ export function StudentHome() {
 
   const activeRide = stateQuery.data?.activeRide ?? null;
   const history = stateQuery.data?.history ?? [];
+  const flutterwaveConfigured = stateQuery.data?.flutterwaveConfigured ?? false;
+
+  // Handle Flutterwave redirect callback (?status=successful&tx_ref=...&transaction_id=...)
+  useEffect(() => {
+    if (!user) return;
+    const params = new URLSearchParams(window.location.search);
+    const status = params.get("status");
+    const txRef = params.get("tx_ref");
+    const transactionId = params.get("transaction_id");
+    if (!txRef || !transactionId) return;
+
+    window.history.replaceState({}, "", window.location.pathname);
+    if (status !== "successful" && status !== "completed") {
+      setError("Flutterwave deposit was not completed.");
+      return;
+    }
+
+    setBusy(true);
+    void verifyFlwDeposit({ data: { transactionId, txRef } })
+      .then((res) => {
+        setPaymentMethod("wallet");
+        setInfo(
+          res.alreadyCredited
+            ? `Wallet balance: ${money(res.walletKobo)}.`
+            : `Flutterwave deposit confirmed! Wallet balance: ${money(res.walletKobo)}.`,
+        );
+        return refresh();
+      })
+      .catch((e) => {
+        setError(e instanceof Error ? e.message : "Unable to verify Flutterwave deposit.");
+      })
+      .finally(() => setBusy(false));
+  }, [user?.id]);
 
   useEffect(() => {
     if (!activeRide) {
@@ -257,7 +296,7 @@ export function StudentHome() {
     setPickingMode(null);
   }
 
-  async function handleDeposit() {
+  async function handleDeposit(useFlutterwave = false) {
     setError("");
     setInfo("");
     const parsed = Number(depositAmount);
@@ -267,6 +306,16 @@ export function StudentHome() {
     }
     setBusy(true);
     try {
+      if (useFlutterwave) {
+        const res = await startFlwDeposit({
+          data: {
+            amountNaira: parsed,
+            redirectUrl: `${window.location.origin}${window.location.pathname}`,
+          },
+        });
+        window.location.href = res.link;
+        return;
+      }
       const res = await depositWallet({ data: { amountNaira: parsed } });
       setShowDeposit(false);
       setPaymentMethod("wallet");
@@ -274,6 +323,21 @@ export function StudentHome() {
       await refresh();
     } catch (e) {
       setError(e instanceof Error ? e.message : "Unable to complete deposit.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleConfirmCash(rideId: string) {
+    setError("");
+    setInfo("");
+    setBusy(true);
+    try {
+      await confirmCash({ data: { rideId } });
+      setInfo("Cash payment confirmed! Rider has been credited.");
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Unable to confirm cash payment.");
     } finally {
       setBusy(false);
     }
@@ -959,9 +1023,23 @@ export function StudentHome() {
                     )}
 
                   {activeRide.status === "IN_PROGRESS" && (
-                    <div className="flex items-center gap-2 rounded-xl bg-primary/10 p-3 text-xs font-semibold text-primary">
-                      <ShieldCheck size={16} />
-                      Trip in progress — heading to {activeRide.destination}.
+                    <div className="space-y-2 rounded-xl bg-primary/10 p-3 text-xs font-semibold text-primary">
+                      <div className="flex items-center gap-2">
+                        <ShieldCheck size={16} />
+                        Trip in progress — heading to {activeRide.destination}.
+                      </div>
+                      {activeRide.payment_status === "AWAITING_PAYMENT" && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="w-full bg-white text-slate-900"
+                          disabled={busy}
+                          onClick={() => void handleConfirmCash(activeRide.id)}
+                        >
+                          <Banknote size={14} />
+                          Confirm Cash Paid · {money(activeRide.fare_kobo)}
+                        </Button>
+                      )}
                     </div>
                   )}
 
@@ -974,17 +1052,35 @@ export function StudentHome() {
                         Fare: <strong>{money(activeRide.fare_kobo)}</strong> · Payment:{" "}
                         <span className="capitalize">{label(activeRide.payment_status)}</span>
                       </p>
-                      <Button
-                        className="w-full bg-slate-900 text-white hover:bg-slate-800"
-                        size="sm"
-                        disabled={busy}
-                        onClick={() => void handlePayPending(activeRide.id, activeRide.fare_kobo)}
-                      >
-                        {busy ? <LoaderCircle className="animate-spin" size={14} /> : <Wallet size={14} />}
-                        {activeRide.payment_status === "PAID"
-                          ? "Confirm & Credit Rider"
-                          : `Pay Pending Ride · ${money(activeRide.fare_kobo)}`}
-                      </Button>
+                      <div className="flex flex-col gap-2 sm:flex-row">
+                        {activeRide.payment_status !== "PAID" && (
+                          <Button
+                            variant="outline"
+                            className="flex-1 bg-white text-slate-900"
+                            size="sm"
+                            disabled={busy}
+                            onClick={() => void handleConfirmCash(activeRide.id)}
+                          >
+                            <Banknote size={14} />
+                            Confirm Cash Paid
+                          </Button>
+                        )}
+                        <Button
+                          className="flex-1 bg-slate-900 text-white hover:bg-slate-800"
+                          size="sm"
+                          disabled={busy}
+                          onClick={() => void handlePayPending(activeRide.id, activeRide.fare_kobo)}
+                        >
+                          {busy ? (
+                            <LoaderCircle className="animate-spin" size={14} />
+                          ) : (
+                            <Wallet size={14} />
+                          )}
+                          {activeRide.payment_status === "PAID"
+                            ? "Confirm & Credit Rider"
+                            : `Pay with Wallet · ${money(activeRide.fare_kobo)}`}
+                        </Button>
+                      </div>
                     </div>
                   )}
 
@@ -1156,14 +1252,33 @@ export function StudentHome() {
                 {error}
               </p>
             )}
-            <Button
-              className="w-full bg-slate-900 text-white hover:bg-slate-800"
-              disabled={busy}
-              onClick={() => void handleDeposit()}
-            >
-              {busy ? <LoaderCircle className="animate-spin" size={16} /> : <Wallet size={16} />}
-              Deposit ₦{Number(depositAmount || 0).toLocaleString()}
-            </Button>
+            <div className="space-y-2">
+              {flutterwaveConfigured && (
+                <Button
+                  className="w-full bg-slate-900 text-white hover:bg-slate-800"
+                  disabled={busy}
+                  onClick={() => void handleDeposit(true)}
+                >
+                  {busy ? <LoaderCircle className="animate-spin" size={16} /> : <Wallet size={16} />}
+                  Pay ₦{Number(depositAmount || 0).toLocaleString()} with Flutterwave (Test)
+                </Button>
+              )}
+              <Button
+                variant={flutterwaveConfigured ? "outline" : "default"}
+                className={
+                  flutterwaveConfigured
+                    ? "w-full"
+                    : "w-full bg-slate-900 text-white hover:bg-slate-800"
+                }
+                disabled={busy}
+                onClick={() => void handleDeposit(false)}
+              >
+                {busy ? <LoaderCircle className="animate-spin" size={16} /> : <Wallet size={16} />}
+                {flutterwaveConfigured
+                  ? `Instant Test Deposit ₦${Number(depositAmount || 0).toLocaleString()}`
+                  : `Deposit ₦${Number(depositAmount || 0).toLocaleString()} (Test Mode)`}
+              </Button>
+            </div>
           </div>
         </div>
       )}

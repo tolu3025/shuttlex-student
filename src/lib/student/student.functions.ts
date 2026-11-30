@@ -60,7 +60,8 @@ export const getStudentState = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-    const { getEligibleOnlineRiders, getStudentWallet } = await import("./dispatch.server");
+    const { getEligibleOnlineRiders, getStudentWallet, hasFlutterwaveConfig } =
+      await import("./dispatch.server");
     const uid = context.userId;
 
     const [
@@ -143,6 +144,7 @@ export const getStudentState = createServerFn({ method: "GET" })
       userId: uid,
       walletKobo: wallet.walletKobo,
       walletTransactions: wallet.transactions,
+      flutterwaveConfigured: hasFlutterwaveConfig(),
       activeRide: activeRide ?? null,
       rider,
       pendingOffersCount,
@@ -512,4 +514,145 @@ export const payPendingRide = createServerFn({ method: "POST" })
       status: nextStatus,
       walletKobo: nextWalletKobo,
     };
+  });
+
+export const initiateFlutterwaveDeposit = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((v: unknown) =>
+    z
+      .object({
+        amountNaira: z.number().min(100, "Minimum deposit is ₦100").max(50000),
+        redirectUrl: z.string().url(),
+      })
+      .parse(v),
+  )
+  .handler(async ({ data, context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { initiateFlutterwavePayment } = await import("./dispatch.server");
+    const uid = context.userId;
+    const { data: userRes } = await supabaseAdmin.auth.admin.getUserById(uid);
+    const user = userRes.user;
+    const meta = (user?.user_metadata ?? {}) as Record<string, unknown>;
+    const txRef = `shuttlex_dep_${uid}_${Date.now()}`;
+
+    return initiateFlutterwavePayment({
+      txRef,
+      amountNaira: data.amountNaira,
+      redirectUrl: data.redirectUrl,
+      email: user?.email || `${uid}@student.shuttlex.local`,
+      phone:
+        user?.phone || (typeof meta["phone"] === "string" ? meta["phone"] : "08000000000"),
+      name: typeof meta["full_name"] === "string" ? meta["full_name"] : "ShuttleX Student",
+    });
+  });
+
+export const verifyFlutterwaveDeposit = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((v: unknown) =>
+    z.object({ transactionId: z.string().min(1), txRef: z.string().min(1) }).parse(v),
+  )
+  .handler(async ({ data, context }) => {
+    const { getStudentWallet, updateStudentWallet, verifyFlutterwaveTransaction } =
+      await import("./dispatch.server");
+    const uid = context.userId;
+
+    if (!data.txRef.startsWith(`shuttlex_dep_${uid}_`)) {
+      throw new Error("Invalid payment reference for this account.");
+    }
+
+    const wallet = await getStudentWallet(uid);
+    const txId = `flw_${data.transactionId}`;
+    if (wallet.transactions.some((t) => t.id === txId)) {
+      return {
+        walletKobo: wallet.walletKobo,
+        transactions: wallet.transactions,
+        alreadyCredited: true,
+      };
+    }
+
+    const verified = await verifyFlutterwaveTransaction(data.transactionId);
+    if (verified.txRef !== data.txRef) {
+      throw new Error("Payment reference mismatch.");
+    }
+
+    const creditKobo = Math.round(verified.amountNaira * 100);
+    const updated = await updateStudentWallet(
+      uid,
+      wallet.walletKobo + creditKobo,
+      {
+        id: txId,
+        type: "deposit",
+        amount_kobo: creditKobo,
+        label: `Flutterwave deposit (${verified.txRef})`,
+        created_at: new Date().toISOString(),
+      },
+      wallet.appMetadata,
+      wallet.transactions,
+    );
+
+    return {
+      ...updated,
+      alreadyCredited: false,
+    };
+  });
+
+export const confirmCashPayment = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((v: unknown) => z.object({ rideId: z.uuid() }).parse(v))
+  .handler(async ({ data, context }) => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const uid = context.userId;
+
+    const { data: ride, error } = await supabaseAdmin
+      .from("rides")
+      .select("id,rider_id,status,fare_kobo,currency,payment_status")
+      .eq("id", data.rideId)
+      .eq("student_id", uid)
+      .maybeSingle();
+
+    if (error || !ride) throw new Error("Ride not found.");
+    if (["CANCELLED", "EXPIRED"].includes(ride.status)) {
+      throw new Error("Cannot confirm payment for a cancelled or expired ride.");
+    }
+
+    if (ride.payment_status !== "PAID") {
+      const { error: paymentError } = await supabaseAdmin.from("payments").upsert(
+        {
+          ride_id: ride.id,
+          provider_reference: `cash_${ride.id}`,
+          amount_kobo: ride.fare_kobo,
+          currency: ride.currency,
+          status: "PAID",
+          confirmed_at: new Date().toISOString(),
+        },
+        { onConflict: "provider_reference" },
+      );
+
+      if (paymentError) {
+        throw new Error("Unable to record cash payment confirmation.");
+      }
+
+      await supabaseAdmin
+        .from("rides")
+        .update({ payment_status: "PAID" })
+        .eq("id", ride.id)
+        .eq("student_id", uid);
+    }
+
+    if (ride.rider_id && ride.status === "COMPLETED_PENDING_PAYMENT") {
+      await supabaseAdmin.from("earnings_ledger").upsert(
+        {
+          rider_id: ride.rider_id,
+          ride_id: ride.id,
+          amount_kobo: ride.fare_kobo,
+          settled: true,
+        },
+        { onConflict: "ride_id" },
+      );
+
+      await supabaseAdmin.from("rides").update({ status: "COMPLETED" }).eq("id", ride.id);
+      return { confirmed: true, status: "COMPLETED" };
+    }
+
+    return { confirmed: true, status: ride.status };
   });

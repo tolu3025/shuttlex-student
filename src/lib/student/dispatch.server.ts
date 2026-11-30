@@ -352,3 +352,105 @@ export async function dispatchOffersForRide(
 
   return eligibleSessions.length;
 }
+
+export function hasFlutterwaveConfig(): boolean {
+  return Boolean(process.env["FLW_SECRET_KEY"]);
+}
+
+export async function initiateFlutterwavePayment(params: {
+  txRef: string;
+  amountNaira: number;
+  redirectUrl: string;
+  email: string;
+  phone?: string;
+  name?: string;
+}): Promise<{ link: string; txRef: string }> {
+  const secretKey = process.env["FLW_SECRET_KEY"];
+  if (!secretKey) {
+    throw new Error("Flutterwave secret key (FLW_SECRET_KEY) is not configured.");
+  }
+
+  const response = await fetch("https://api.flutterwave.com/v3/payments", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${secretKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      tx_ref: params.txRef,
+      amount: params.amountNaira,
+      currency: "NGN",
+      redirect_url: params.redirectUrl,
+      customer: {
+        email: params.email,
+        phonenumber: params.phone || "08000000000",
+        name: params.name || "ShuttleX Student",
+      },
+      customizations: {
+        title: "ShuttleX Student Wallet",
+        description: "Fund your ShuttleX campus ride wallet",
+      },
+    }),
+  });
+
+  const payload = (await response.json().catch(() => null)) as {
+    status?: string;
+    message?: string;
+    data?: { link?: string };
+  } | null;
+
+  if (!response.ok || payload?.status !== "success" || !payload.data?.link) {
+    throw new Error(payload?.message || "Unable to start Flutterwave checkout.");
+  }
+
+  return { link: payload.data.link, txRef: params.txRef };
+}
+
+export async function verifyFlutterwaveTransaction(transactionId: string): Promise<{
+  amountNaira: number;
+  txRef: string;
+}> {
+  const secretKey = process.env["FLW_SECRET_KEY"];
+  if (!secretKey) {
+    throw new Error("Flutterwave secret key (FLW_SECRET_KEY) is not configured.");
+  }
+
+  const response = await fetch(
+    `https://api.flutterwave.com/v3/transactions/${encodeURIComponent(transactionId)}/verify`,
+    {
+      headers: {
+        Authorization: `Bearer ${secretKey}`,
+      },
+    },
+  );
+
+  const payload = (await response.json().catch(() => null)) as {
+    status?: string;
+    message?: string;
+    data?: {
+      status?: string;
+      currency?: string;
+      amount?: number;
+      tx_ref?: string;
+    };
+  } | null;
+
+  const tx = payload?.data;
+  if (
+    !response.ok ||
+    payload?.status !== "success" ||
+    !tx ||
+    tx.status !== "successful" ||
+    tx.currency !== "NGN" ||
+    typeof tx.amount !== "number" ||
+    tx.amount <= 0 ||
+    typeof tx.tx_ref !== "string"
+  ) {
+    throw new Error(payload?.message || "Flutterwave payment verification failed.");
+  }
+
+  return {
+    amountNaira: tx.amount,
+    txRef: tx.tx_ref,
+  };
+}
