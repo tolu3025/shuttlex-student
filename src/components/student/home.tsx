@@ -34,6 +34,7 @@ import {
 } from "@/lib/student/model";
 import {
   cancelStudentRide,
+  depositStudentWallet,
   estimateStudentRoute,
   getStudentState,
   repingStudentRide,
@@ -57,6 +58,8 @@ export function StudentHome() {
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [showSignIn, setShowSignIn] = useState(false);
+  const [showDeposit, setShowDeposit] = useState(false);
+  const [depositAmount, setDepositAmount] = useState("1000");
   const [view, setView] = useState<"ride" | "dashboard">("ride");
 
   const [pickup, setPickup] = useState<PointSelection | null>(() => {
@@ -82,6 +85,7 @@ export function StudentHome() {
   const [savedPin, setSavedPin] = useState<string | null>(null);
 
   const fetchState = useServerFn(getStudentState);
+  const depositWallet = useServerFn(depositStudentWallet);
   const estimateRoute = useServerFn(estimateStudentRoute);
   const requestRide = useServerFn(requestStudentRide);
   const repingRide = useServerFn(repingStudentRide);
@@ -247,6 +251,27 @@ export function StudentHome() {
     setPickingMode(null);
   }
 
+  async function handleDeposit() {
+    setError("");
+    setInfo("");
+    const parsed = Number(depositAmount);
+    if (!Number.isFinite(parsed) || parsed < 100 || parsed > 50000) {
+      setError("Enter a deposit amount between ₦100 and ₦50,000.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await depositWallet({ data: { amountNaira: parsed } });
+      setShowDeposit(false);
+      setInfo(`Deposited ${money(parsed * 100)}. Wallet balance: ${money(res.walletKobo)}.`);
+      await refresh();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Unable to complete deposit.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function handleOrderRide() {
     setError("");
     setInfo("");
@@ -373,6 +398,9 @@ export function StudentHome() {
       ? { latitude: activeRide.pickup_lat, longitude: activeRide.pickup_lng }
       : pickup);
 
+  const walletKobo = stateQuery.data?.walletKobo ?? 0;
+  const walletTransactions = stateQuery.data?.walletTransactions ?? [];
+  const hasEnoughBalance = walletKobo >= displayFare;
   const completedRides = history.filter((r) =>
     ["COMPLETED", "PAYMENT_CONFIRMED", "COMPLETED_PENDING_PAYMENT"].includes(r.status),
   );
@@ -402,6 +430,15 @@ export function StudentHome() {
 
         {user && (
           <div className="flex items-center gap-2">
+            <Button
+              variant="secondary"
+              size="sm"
+              className="rounded-full bg-white text-slate-900 shadow-md hover:bg-slate-100"
+              onClick={() => setShowDeposit(true)}
+            >
+              <Wallet size={15} className="text-primary" />
+              {money(walletKobo)}
+            </Button>
             <Button
               variant="secondary"
               size="sm"
@@ -469,6 +506,44 @@ export function StudentHome() {
                 <p className="mt-2 text-xs text-slate-500">
                   Phone: <strong className="text-slate-700">{studentPhone || user.phone}</strong>
                 </p>
+              )}
+            </section>
+
+            <section className="rounded-2xl border border-primary/20 bg-white p-4 shadow-sm">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <p className="text-[11px] font-semibold uppercase text-slate-500">
+                    Student Wallet Balance
+                  </p>
+                  <p className="mt-0.5 text-2xl font-extrabold text-primary">
+                    {money(walletKobo)}
+                  </p>
+                </div>
+                <Button size="sm" onClick={() => setShowDeposit(true)}>
+                  <Wallet size={15} /> Deposit Funds
+                </Button>
+              </div>
+              {walletTransactions.length > 0 && (
+                <div className="mt-3 space-y-1.5 border-t border-slate-100 pt-3">
+                  <p className="text-[11px] font-semibold uppercase text-slate-500">
+                    Recent Wallet Activity
+                  </p>
+                  {walletTransactions.slice(0, 5).map((tx) => (
+                    <div key={tx.id} className="flex items-center justify-between text-xs">
+                      <span className="truncate pr-2 text-slate-600">{tx.label}</span>
+                      <span
+                        className={
+                          tx.type === "ride_payment"
+                            ? "shrink-0 font-semibold text-slate-700"
+                            : "shrink-0 font-semibold text-primary"
+                        }
+                      >
+                        {tx.type === "ride_payment" ? "-" : "+"}
+                        {money(tx.amount_kobo)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
               )}
             </section>
 
@@ -835,14 +910,37 @@ export function StudentHome() {
                 </div>
 
                 {pickup && destination && (
-                  <div className="flex items-center justify-between rounded-xl bg-slate-100 px-3 py-2 text-xs">
-                    <span className="inline-flex items-center gap-1.5 text-slate-600">
-                      <Clock size={13} />
-                      {(displayDistance / 1000).toFixed(1)} km · ~{Math.ceil(displayDuration / 60)}{" "}
-                      min
-                    </span>
-                    <span className="text-sm font-extrabold text-primary">{money(displayFare)}</span>
+                  <div className="space-y-1.5 rounded-xl bg-slate-100 px-3 py-2 text-xs">
+                    <div className="flex items-center justify-between">
+                      <span className="inline-flex items-center gap-1.5 text-slate-600">
+                        <Clock size={13} />
+                        {(displayDistance / 1000).toFixed(1)} km · ~{Math.ceil(displayDuration / 60)}{" "}
+                        min
+                      </span>
+                      <span className="text-sm font-extrabold text-primary">
+                        {money(displayFare)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between border-t border-slate-200/80 pt-1.5">
+                      <span className="text-slate-500">
+                        Wallet: <strong className="text-slate-800">{money(walletKobo)}</strong>
+                      </span>
+                      <button
+                        type="button"
+                        className="font-semibold text-primary hover:underline"
+                        onClick={() => setShowDeposit(true)}
+                      >
+                        + Deposit
+                      </button>
+                    </div>
                   </div>
+                )}
+
+                {!hasEnoughBalance && (
+                  <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
+                    Deposit at least {money(displayFare - walletKobo)} to pay for this ride before
+                    pinging riders.
+                  </p>
                 )}
 
                 {info && <p className="text-xs font-medium text-primary">{info}</p>}
@@ -852,16 +950,79 @@ export function StudentHome() {
                   </p>
                 )}
 
-                <Button
-                  className="primary-action w-full"
-                  disabled={busy}
-                  onClick={() => void handleOrderRide()}
-                >
-                  {busy ? <LoaderCircle className="animate-spin" /> : <Bike />}
-                  Order Bike Ride · {money(displayFare)}
-                </Button>
+                {hasEnoughBalance ? (
+                  <Button
+                    className="primary-action w-full"
+                    disabled={busy}
+                    onClick={() => void handleOrderRide()}
+                  >
+                    {busy ? <LoaderCircle className="animate-spin" /> : <Bike />}
+                    Pay & Order Ride · {money(displayFare)}
+                  </Button>
+                ) : (
+                  <Button
+                    className="primary-action w-full"
+                    onClick={() => setShowDeposit(true)}
+                  >
+                    <Wallet size={16} />
+                    Deposit {money(displayFare - walletKobo)} to Order
+                  </Button>
+                )}
               </div>
             )}
+          </div>
+        </div>
+      )}
+
+      {showDeposit && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Deposit to student wallet"
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 text-slate-900 shadow-2xl">
+            <div className="mb-3 flex items-center justify-between">
+              <h2 className="text-base font-bold">Deposit to Wallet</h2>
+              <Button variant="ghost" size="icon" onClick={() => setShowDeposit(false)}>
+                <X size={18} />
+              </Button>
+            </div>
+            <p className="mb-3 text-xs text-slate-500">
+              Current balance: <strong className="text-slate-900">{money(walletKobo)}</strong>.
+              Rides are paid upfront from your wallet before pinging riders.
+            </p>
+            <div className="mb-3 grid grid-cols-4 gap-2">
+              {["500", "1000", "2000", "5000"].map((preset) => (
+                <Button
+                  key={preset}
+                  type="button"
+                  size="sm"
+                  variant={depositAmount === preset ? "default" : "outline"}
+                  onClick={() => setDepositAmount(preset)}
+                >
+                  ₦{Number(preset).toLocaleString()}
+                </Button>
+              ))}
+            </div>
+            <Input
+              type="number"
+              min={100}
+              max={50000}
+              placeholder="Amount in Naira (₦)"
+              value={depositAmount}
+              onChange={(e) => setDepositAmount(e.target.value)}
+              className="mb-3"
+            />
+            {error && (
+              <p className="form-error mb-3" role="alert">
+                {error}
+              </p>
+            )}
+            <Button className="w-full" disabled={busy} onClick={() => void handleDeposit()}>
+              {busy ? <LoaderCircle className="animate-spin" size={16} /> : <Wallet size={16} />}
+              Deposit ₦{Number(depositAmount || 0).toLocaleString()}
+            </Button>
           </div>
         </div>
       )}

@@ -193,15 +193,60 @@ async function sendRidePushPings(riderIds: string[], ride: Row<"rides">) {
   );
 }
 
+export interface WalletTransaction {
+  id: string;
+  type: "deposit" | "ride_payment" | "ride_refund";
+  amount_kobo: number;
+  label: string;
+  created_at: string;
+}
+
+export async function getStudentWallet(userId: string): Promise<{
+  walletKobo: number;
+  transactions: WalletTransaction[];
+  appMetadata: Record<string, unknown>;
+}> {
+  const { data, error } = await supabaseAdmin.auth.admin.getUserById(userId);
+  if (error || !data.user) {
+    throw new Error("Unable to load student wallet.");
+  }
+  const meta = (data.user.app_metadata ?? {}) as Record<string, unknown>;
+  const rawBalance = meta["wallet_kobo"];
+  const walletKobo =
+    typeof rawBalance === "number" && Number.isFinite(rawBalance) && rawBalance >= 0
+      ? Math.round(rawBalance)
+      : 0;
+  const rawTxns = meta["wallet_txns"];
+  const transactions = Array.isArray(rawTxns) ? (rawTxns as WalletTransaction[]) : [];
+  return { walletKobo, transactions, appMetadata: meta };
+}
+
+export async function updateStudentWallet(
+  userId: string,
+  newBalanceKobo: number,
+  tx: WalletTransaction,
+  existingMeta: Record<string, unknown>,
+  existingTxns: WalletTransaction[],
+): Promise<{ walletKobo: number; transactions: WalletTransaction[] }> {
+  const safeBalance = Math.max(0, Math.round(newBalanceKobo));
+  const nextTxns = [tx, ...existingTxns].slice(0, 30);
+  const { error } = await supabaseAdmin.auth.admin.updateUserById(userId, {
+    app_metadata: {
+      ...existingMeta,
+      wallet_kobo: safeBalance,
+      wallet_txns: nextTxns,
+    },
+  });
+  if (error) {
+    throw new Error("Unable to update student wallet.");
+  }
+  return { walletKobo: safeBalance, transactions: nextTxns };
+}
+
 /**
- * Finds all eligible online riders (matching `rider_is_available` SQL rules),
- * creates/refreshes `ride_offers` rows so the riders app receives the realtime ping,
- * updates the ride to `OFFERED`, and dispatches FCM push pings.
+ * Returns all approved, online, GPS+push-ready riders who are NOT currently on an active trip.
  */
-export async function dispatchOffersForRide(
-  ride: Row<"rides">,
-  excludeStudentId: string,
-): Promise<number> {
+export async function getEligibleOnlineRiders(excludeStudentId: string) {
   const nowIso = new Date().toISOString();
   const heartbeatCutoff = new Date(Date.now() - 45_000).toISOString();
 
@@ -215,13 +260,13 @@ export async function dispatchOffersForRide(
     .gt("expires_at", nowIso);
 
   if (sessError || !sessions || sessions.length === 0) {
-    return 0;
+    return [];
   }
 
   const candidateIds = Array.from(
     new Set(sessions.map((s) => s.rider_id).filter((id) => id !== excludeStudentId)),
   );
-  if (candidateIds.length === 0) return 0;
+  if (candidateIds.length === 0) return [];
 
   const [{ data: approvedProfiles }, { data: busyRides }] = await Promise.all([
     supabaseAdmin
@@ -239,8 +284,21 @@ export async function dispatchOffersForRide(
   const approvedSet = new Set((approvedProfiles ?? []).map((p) => p.id));
   const busySet = new Set((busyRides ?? []).map((r) => r.rider_id).filter(Boolean));
 
-  const eligibleSessions = sessions
-    .filter((s) => approvedSet.has(s.rider_id) && !busySet.has(s.rider_id))
+  return sessions.filter((s) => approvedSet.has(s.rider_id) && !busySet.has(s.rider_id));
+}
+
+/**
+ * Finds all eligible online riders (matching `rider_is_available` SQL rules),
+ * creates/refreshes `ride_offers` rows so the riders app receives the realtime ping,
+ * updates the ride to `OFFERED`, and dispatches FCM push pings.
+ */
+export async function dispatchOffersForRide(
+  ride: Row<"rides">,
+  excludeStudentId: string,
+): Promise<number> {
+  const available = await getEligibleOnlineRiders(excludeStudentId);
+
+  const eligibleSessions = available
     .map((s) => ({
       riderId: s.rider_id,
       pickupDistanceMeters:
