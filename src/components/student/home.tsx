@@ -136,7 +136,7 @@ export function StudentHome() {
     queryKey: ["student-state", user?.id],
     queryFn: () => fetchState(),
     enabled: !!user,
-    refetchInterval: 10000,
+    refetchInterval: (query) => (query.state.data?.activeRide?.rider_id ? 3000 : 10000),
     retry: 1,
   });
 
@@ -343,9 +343,35 @@ export function StudentHome() {
   }
 
   const rider = stateQuery.data?.rider ?? null;
-  const mapFocus: LatLng | null = activeRide
-    ? { latitude: activeRide.pickup_lat, longitude: activeRide.pickup_lng }
-    : pickup;
+  const hasAssignedRider =
+    !!activeRide?.rider_id &&
+    ["ACCEPTED", "ARRIVING_AT_PICKUP", "ARRIVED_AT_PICKUP", "IN_PROGRESS"].includes(
+      activeRide.status,
+    );
+  const riderLocation: LatLng | null =
+    hasAssignedRider && rider && rider.latitude !== null && rider.longitude !== null
+      ? { latitude: rider.latitude, longitude: rider.longitude }
+      : null;
+  const targetLocation: LatLng | null = hasAssignedRider && activeRide
+    ? activeRide.status === "IN_PROGRESS"
+      ? { latitude: activeRide.destination_lat, longitude: activeRide.destination_lng }
+      : { latitude: activeRide.pickup_lat, longitude: activeRide.pickup_lng }
+    : null;
+  const targetLabel = activeRide?.status === "IN_PROGRESS" ? "D" : "P";
+  const riderDistanceMeters =
+    riderLocation && targetLocation
+      ? haversineMeters(
+          riderLocation.latitude,
+          riderLocation.longitude,
+          targetLocation.latitude,
+          targetLocation.longitude,
+        )
+      : null;
+  const mapFocus: LatLng | null =
+    riderLocation ??
+    (activeRide
+      ? { latitude: activeRide.pickup_lat, longitude: activeRide.pickup_lng }
+      : pickup);
 
   const completedRides = history.filter((r) =>
     ["COMPLETED", "PAYMENT_CONFIRMED", "COMPLETED_PENDING_PAYMENT"].includes(r.status),
@@ -355,7 +381,13 @@ export function StudentHome() {
 
   return (
     <div className="home-app">
-      <StudentMap focusPoint={mapFocus} onMapPick={pickingMode ? handleMapPick : undefined} />
+      <StudentMap
+        focusPoint={mapFocus}
+        riderLocation={riderLocation}
+        targetLocation={targetLocation}
+        targetLabel={targetLabel}
+        onMapPick={pickingMode ? handleMapPick : undefined}
+      />
 
       <header className="home-top">
         <div className="flex items-center gap-2 rounded-full bg-white px-3 py-1.5 shadow-md">
@@ -612,6 +644,15 @@ export function StudentHome() {
                         {[rider.vehicle_type, rider.vehicle_details].filter(Boolean).join(" · ") ||
                           "Campus Bike"}
                       </p>
+                      {riderDistanceMeters !== null && (
+                        <p className="mt-0.5 text-xs font-semibold text-primary">
+                          Live GPS ·{" "}
+                          {riderDistanceMeters < 1000
+                            ? `${riderDistanceMeters} m`
+                            : `${(riderDistanceMeters / 1000).toFixed(1)} km`}{" "}
+                          {activeRide.status === "IN_PROGRESS" ? "to destination" : "away"}
+                        </p>
+                      )}
                     </div>
                     <div className="flex h-10 w-10 items-center justify-center rounded-full bg-primary/10 text-primary">
                       <Bike size={20} />
