@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Navigation } from "lucide-react";
+import { Minus, Navigation, Plus } from "lucide-react";
 
 interface StudentMapboxMarker {
   setLngLat(lngLat: [number, number]): StudentMapboxMarker;
@@ -9,7 +9,17 @@ interface StudentMapboxMarker {
 interface StudentMapboxMap {
   setCenter(center: [number, number]): void;
   setZoom(zoom: number): void;
+  getZoom(): number;
   flyTo(options: { center: [number, number]; zoom?: number }): void;
+  fitBounds(
+    bounds: [[number, number], [number, number]],
+    options?: { padding?: number; maxZoom?: number },
+  ): void;
+  getSource(id: string): { setData(data: unknown): void } | undefined;
+  addSource(id: string, source: unknown): void;
+  addLayer(layer: unknown): void;
+  removeLayer(id: string): void;
+  removeSource(id: string): void;
   on(event: string, cb: (e: { lngLat?: { lng: number; lat: number } }) => void): void;
   remove(): void;
 }
@@ -22,7 +32,7 @@ interface StudentMapboxGL {
     zoom: number;
     attributionControl?: boolean;
   }) => StudentMapboxMap;
-  Marker: new (options?: { element?: HTMLElement; color?: string }) => StudentMapboxMarker;
+  Marker: new (options?: { element?: HTMLElement; anchor?: string }) => StudentMapboxMarker;
 }
 
 function getWindowMapbox(): StudentMapboxGL | undefined {
@@ -67,78 +77,71 @@ function loadMapbox(): Promise<StudentMapboxGL> {
   return loading;
 }
 
+function createUberPinWithPill(kind: "pickup" | "destination", text: string) {
+  const wrap = document.createElement("div");
+  wrap.style.display = "flex";
+  wrap.style.alignItems = "center";
+  wrap.style.gap = "8px";
+  wrap.style.pointerEvents = "none";
+
+  const marker = document.createElement("div");
+  marker.style.display = "flex";
+  marker.style.alignItems = "center";
+  marker.style.justifyContent = "center";
+  marker.style.width = "16px";
+  marker.style.height = "16px";
+  marker.style.background = "#0f172a";
+  marker.style.borderRadius = kind === "pickup" ? "50%" : "2px";
+  marker.style.boxShadow = "0 2px 6px rgba(0,0,0,0.35)";
+
+  const inner = document.createElement("div");
+  inner.style.width = "6px";
+  inner.style.height = "6px";
+  inner.style.background = "#ffffff";
+  inner.style.borderRadius = kind === "pickup" ? "50%" : "1px";
+  marker.appendChild(inner);
+
+  const pill = document.createElement("div");
+  pill.style.background = "#ffffff";
+  pill.style.color = "#0f172a";
+  pill.style.padding = "5px 10px";
+  pill.style.borderRadius = "6px";
+  pill.style.fontSize = "12px";
+  pill.style.fontWeight = "600";
+  pill.style.whiteSpace = "nowrap";
+  pill.style.maxWidth = "175px";
+  pill.style.overflow = "hidden";
+  pill.style.textOverflow = "ellipsis";
+  pill.style.boxShadow = "0 4px 14px rgba(15,23,42,0.18)";
+  pill.textContent = text;
+
+  wrap.appendChild(marker);
+  wrap.appendChild(pill);
+  return wrap;
+}
+
 function createRiderMarkerElement() {
   const wrap = document.createElement("div");
   wrap.style.display = "flex";
   wrap.style.flexDirection = "column";
   wrap.style.alignItems = "center";
 
-  // Uber-style circular location pin with directional navigation icon
   const pin = document.createElement("div");
   pin.style.display = "flex";
   pin.style.alignItems = "center";
   pin.style.justifyContent = "center";
-  pin.style.width = "34px";
-  pin.style.height = "34px";
+  pin.style.width = "32px";
+  pin.style.height = "32px";
   pin.style.borderRadius = "50%";
   pin.style.background = "#0f172a";
   pin.style.color = "#ffffff";
   pin.style.border = "2.5px solid #ffffff";
   pin.style.boxShadow = "0 4px 14px rgba(15, 23, 42, 0.45)";
   pin.innerHTML =
-    '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2L4.5 20.29l.71.71L12 18l6.79 3 .71-.71z"/></svg>';
-
-  const stem = document.createElement("div");
-  stem.style.width = "3px";
-  stem.style.height = "7px";
-  stem.style.background = "#0f172a";
-  stem.style.borderRadius = "0 0 2px 2px";
-  stem.style.marginTop = "-1px";
+    '<svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2L4.5 20.29l.71.71L12 18l6.79 3 .71-.71z"/></svg>';
 
   wrap.appendChild(pin);
-  wrap.appendChild(stem);
   return wrap;
-}
-
-function createTargetMarkerElement(label: string) {
-  if (label === "P") {
-    // Student location dot (Uber/Google Maps style dot with soft halo)
-    const halo = document.createElement("div");
-    halo.style.display = "flex";
-    halo.style.alignItems = "center";
-    halo.style.justifyContent = "center";
-    halo.style.width = "28px";
-    halo.style.height = "28px";
-    halo.style.borderRadius = "50%";
-    halo.style.background = "rgba(18, 150, 93, 0.22)";
-
-    const dot = document.createElement("div");
-    dot.style.width = "14px";
-    dot.style.height = "14px";
-    dot.style.borderRadius = "50%";
-    dot.style.background = "#12965d";
-    dot.style.border = "2.5px solid #ffffff";
-    dot.style.boxShadow = "0 2px 8px rgba(0, 0, 0, 0.3)";
-
-    halo.appendChild(dot);
-    return halo;
-  }
-
-  const el = document.createElement("div");
-  el.style.display = "flex";
-  el.style.alignItems = "center";
-  el.style.justifyContent = "center";
-  el.style.width = "26px";
-  el.style.height = "26px";
-  el.style.borderRadius = "50%";
-  el.style.background = "#0f172a";
-  el.style.color = "#ffffff";
-  el.style.fontSize = "11px";
-  el.style.fontWeight = "800";
-  el.style.border = "2.5px solid #ffffff";
-  el.style.boxShadow = "0 3px 10px rgba(0,0,0,0.35)";
-  el.textContent = label;
-  return el;
 }
 
 export interface LatLng {
@@ -147,22 +150,27 @@ export interface LatLng {
 }
 
 export function StudentMap({
-  focusPoint,
+  pickup,
+  pickupLabel,
+  destination,
+  destinationLabel,
   riderLocation,
-  targetLocation,
-  targetLabel,
+  encodedPolyline,
   onMapPick,
 }: {
-  focusPoint?: LatLng | null;
+  pickup: LatLng | null;
+  pickupLabel?: string | undefined;
+  destination: LatLng | null;
+  destinationLabel?: string | undefined;
   riderLocation?: LatLng | null;
-  targetLocation?: LatLng | null;
-  targetLabel?: string;
+  encodedPolyline: string | null;
   onMapPick?: ((coords: LatLng) => void) | undefined;
 }) {
   const element = useRef<HTMLDivElement | null>(null);
   const map = useRef<StudentMapboxMap | null>(null);
+  const pickupMarker = useRef<StudentMapboxMarker | null>(null);
+  const destMarker = useRef<StudentMapboxMarker | null>(null);
   const riderMarker = useRef<StudentMapboxMarker | null>(null);
-  const targetMarker = useRef<StudentMapboxMarker | null>(null);
   const onMapPickRef = useRef(onMapPick);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState("");
@@ -200,19 +208,134 @@ export function StudentMap({
 
     return () => {
       cancelled = true;
+      pickupMarker.current?.remove();
+      destMarker.current?.remove();
       riderMarker.current?.remove();
-      targetMarker.current?.remove();
       map.current?.remove();
       map.current = null;
     };
   }, []);
 
   useEffect(() => {
-    if (!ready || !map.current || !focusPoint) return;
-    map.current.flyTo({ center: [focusPoint.longitude, focusPoint.latitude], zoom: 15 });
-  }, [ready, focusPoint?.latitude, focusPoint?.longitude]);
+    const mb = getWindowMapbox();
+    if (!ready || !map.current || !mb) return;
 
-  // Live rider marker (shown only after a rider accepts the ride)
+    pickupMarker.current?.remove();
+    pickupMarker.current = null;
+    if (pickup) {
+      pickupMarker.current = new mb.Marker({
+        element: createUberPinWithPill("pickup", `From ${pickupLabel || "Pickup"}`),
+        anchor: "left",
+      })
+        .setLngLat([pickup.longitude, pickup.latitude])
+        .addTo(map.current);
+    }
+
+    destMarker.current?.remove();
+    destMarker.current = null;
+    if (destination) {
+      destMarker.current = new mb.Marker({
+        element: createUberPinWithPill("destination", `To ${destinationLabel || "Destination"}`),
+        anchor: "left",
+      })
+        .setLngLat([destination.longitude, destination.latitude])
+        .addTo(map.current);
+    }
+
+    if (pickup && destination) {
+      const minLng = Math.min(pickup.longitude, destination.longitude);
+      const maxLng = Math.max(pickup.longitude, destination.longitude);
+      const minLat = Math.min(pickup.latitude, destination.latitude);
+      const maxLat = Math.max(pickup.latitude, destination.latitude);
+      map.current.fitBounds(
+        [
+          [minLng, minLat],
+          [maxLng, maxLat],
+        ],
+        { padding: 70, maxZoom: 15.5 },
+      );
+    } else if (pickup) {
+      map.current.flyTo({ center: [pickup.longitude, pickup.latitude], zoom: 15 });
+    }
+  }, [
+    ready,
+    pickup?.latitude,
+    pickup?.longitude,
+    pickupLabel,
+    destination?.latitude,
+    destination?.longitude,
+    destinationLabel,
+  ]);
+
+  useEffect(() => {
+    const currentMap = map.current;
+    if (!ready || !currentMap) return;
+
+    const clearRoute = () => {
+      try {
+        currentMap.removeLayer("uber-route-line");
+        currentMap.removeSource("uber-route");
+      } catch {
+        // Layer not yet added
+      }
+    };
+
+    if (!pickup || !destination) {
+      clearRoute();
+      return;
+    }
+
+    let cancelled = false;
+    const drawCoordinates = (coordinates: number[][]) => {
+      if (cancelled || !map.current) return;
+      const geojson = {
+        type: "Feature",
+        geometry: { type: "LineString", coordinates },
+      };
+      const existing = map.current.getSource("uber-route");
+      if (existing) {
+        existing.setData(geojson);
+      } else {
+        map.current.addSource("uber-route", { type: "geojson", data: geojson });
+        map.current.addLayer({
+          id: "uber-route-line",
+          type: "line",
+          source: "uber-route",
+          paint: {
+            "line-color": "#0f172a",
+            "line-width": 4,
+            "line-opacity": 0.92,
+          },
+        });
+      }
+    };
+
+    if (encodedPolyline) {
+      void import("@googlemaps/polyline-codec").then((mod) => {
+        const decodeFn = mod.decode ?? mod.default?.decode;
+        if (!decodeFn) return;
+        const coords = decodeFn(encodedPolyline).map(([lat, lng]) => [lng ?? 0, lat ?? 0]);
+        drawCoordinates(coords);
+      });
+    } else {
+      drawCoordinates([
+        [pickup.longitude, pickup.latitude],
+        [destination.longitude, destination.latitude],
+      ]);
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    ready,
+    encodedPolyline,
+    pickup?.latitude,
+    pickup?.longitude,
+    destination?.latitude,
+    destination?.longitude,
+  ]);
+
   useEffect(() => {
     const mb = getWindowMapbox();
     if (!ready || !map.current || !mb) return;
@@ -228,37 +351,48 @@ export function StudentMap({
       riderMarker.current = new mb.Marker({ element: createRiderMarkerElement() })
         .setLngLat(lngLat)
         .addTo(map.current);
-      map.current.flyTo({ center: lngLat, zoom: 15.5 });
     } else {
       riderMarker.current.setLngLat(lngLat);
     }
   }, [ready, riderLocation?.latitude, riderLocation?.longitude]);
 
-  // Active ride target marker (pickup before trip start, destination during trip)
-  useEffect(() => {
-    const mb = getWindowMapbox();
-    if (!ready || !map.current || !mb) return;
-
-    targetMarker.current?.remove();
-    targetMarker.current = null;
-    if (targetLocation) {
-      targetMarker.current = new mb.Marker({
-        element: createTargetMarkerElement(targetLabel || "P"),
-      })
-        .setLngLat([targetLocation.longitude, targetLocation.latitude])
-        .addTo(map.current);
-    }
-  }, [ready, targetLocation?.latitude, targetLocation?.longitude, targetLabel]);
-
   if (error) {
     return (
-      <div className="map-location-prompt">
-        <Navigation className="text-primary" size={28} />
-        <strong>UNIOSUN Campus Map</strong>
-        <p>Select pickup and destination landmarks below to order your ride.</p>
+      <div className="flex h-full min-h-[340px] flex-col items-center justify-center rounded-xl bg-slate-100 p-6 text-center">
+        <Navigation className="text-slate-900" size={28} />
+        <strong className="mt-2 text-sm text-slate-900">UNIOSUN Campus Map</strong>
+        <p className="mt-1 text-xs text-slate-500">
+          Select pickup and destination landmarks on the left to preview your trip.
+        </p>
       </div>
     );
   }
 
-  return <div ref={element} className="rider-map" aria-label="Campus ride map" />;
+  return (
+    <div className="relative h-full w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
+      <div ref={element} className="h-full w-full" aria-label="Campus ride map" />
+      <div className="absolute right-3 bottom-7 z-10 flex flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-md">
+        <button
+          type="button"
+          aria-label="Zoom in"
+          className="flex h-8 w-8 items-center justify-center border-b border-slate-200 text-slate-700 hover:bg-slate-100"
+          onClick={() => {
+            if (map.current) map.current.setZoom(map.current.getZoom() + 1);
+          }}
+        >
+          <Plus size={15} />
+        </button>
+        <button
+          type="button"
+          aria-label="Zoom out"
+          className="flex h-8 w-8 items-center justify-center text-slate-700 hover:bg-slate-100"
+          onClick={() => {
+            if (map.current) map.current.setZoom(map.current.getZoom() - 1);
+          }}
+        >
+          <Minus size={15} />
+        </button>
+      </div>
+    </div>
+  );
 }

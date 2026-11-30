@@ -129,6 +129,7 @@ export const createRideSchema = z.object({
   destinationLng: z.number().min(-180).max(180),
   studentName: z.string().trim().min(2, "Enter your name").max(100),
   studentPhone: phoneSchema,
+  paymentMethod: z.enum(["wallet", "cash"]).default("wallet"),
 });
 
 export const routeEstimateSchema = z.object({

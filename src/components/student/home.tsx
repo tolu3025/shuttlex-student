@@ -3,16 +3,17 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import type { User } from "@supabase/supabase-js";
 import {
+  AlertTriangle,
+  Banknote,
   Bike,
   CheckCircle2,
+  ChevronDown,
   Clock,
+  HelpCircle,
   KeyRound,
-  LayoutDashboard,
+  LayoutList,
   LoaderCircle,
   LocateFixed,
-  LogOut,
-  MapPin,
-  Navigation,
   RefreshCw,
   ShieldCheck,
   UserRound,
@@ -60,8 +61,10 @@ export function StudentHome() {
   const [authLoading, setAuthLoading] = useState(true);
   const [showSignIn, setShowSignIn] = useState(false);
   const [showDeposit, setShowDeposit] = useState(false);
+  const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [depositAmount, setDepositAmount] = useState("1000");
-  const [view, setView] = useState<"ride" | "dashboard">("ride");
+  const [paymentMethod, setPaymentMethod] = useState<"wallet" | "cash">("wallet");
+  const [view, setView] = useState<"ride" | "activity">("ride");
 
   const [pickup, setPickup] = useState<PointSelection | null>(() => {
     const first = CAMPUS_LANDMARKS[0];
@@ -122,6 +125,7 @@ export function StudentHome() {
       if (event === "SIGNED_OUT") {
         setUser(null);
         setView("ride");
+        setShowProfileMenu(false);
         queryClient.clear();
       } else if (["SIGNED_IN", "USER_UPDATED"].includes(event)) {
         const nextUser = session?.user ?? null;
@@ -265,6 +269,7 @@ export function StudentHome() {
     try {
       const res = await depositWallet({ data: { amountNaira: parsed } });
       setShowDeposit(false);
+      setPaymentMethod("wallet");
       setInfo(`Deposited ${money(parsed * 100)}. Wallet balance: ${money(res.walletKobo)}.`);
       await refresh();
     } catch (e) {
@@ -312,6 +317,7 @@ export function StudentHome() {
           destinationLng: destination.longitude,
           studentName: cleanName,
           studentPhone: validPhone.data,
+          paymentMethod,
         },
       });
       try {
@@ -405,7 +411,6 @@ export function StudentHome() {
       ? { latitude: activeRide.destination_lat, longitude: activeRide.destination_lng }
       : { latitude: activeRide.pickup_lat, longitude: activeRide.pickup_lng }
     : null;
-  const targetLabel = activeRide?.status === "IN_PROGRESS" ? "D" : "P";
   const riderDistanceMeters =
     riderLocation && targetLocation
       ? haversineMeters(
@@ -415,84 +420,178 @@ export function StudentHome() {
           targetLocation.longitude,
         )
       : null;
-  const mapFocus: LatLng | null =
-    riderLocation ??
-    (activeRide
-      ? { latitude: activeRide.pickup_lat, longitude: activeRide.pickup_lng }
-      : pickup);
+
+  const mapPickup: LatLng | null = activeRide
+    ? { latitude: activeRide.pickup_lat, longitude: activeRide.pickup_lng }
+    : pickup;
+  const mapDestination: LatLng | null = activeRide
+    ? { latitude: activeRide.destination_lat, longitude: activeRide.destination_lng }
+    : destination;
 
   const walletKobo = stateQuery.data?.walletKobo ?? 0;
   const walletTransactions = stateQuery.data?.walletTransactions ?? [];
-  const hasEnoughBalance = walletKobo >= displayFare;
+  const hasEnoughBalance = paymentMethod === "cash" || walletKobo >= displayFare;
+  const onlineRidersCount = stateQuery.data?.onlineRidersCount ?? 0;
   const completedRides = history.filter((r) =>
     ["COMPLETED", "PAYMENT_CONFIRMED", "COMPLETED_PENDING_PAYMENT"].includes(r.status),
   );
   const totalSpentKobo = completedRides.reduce((sum, r) => sum + (r.fare_kobo || 0), 0);
   const totalRidesCount = history.length + (activeRide ? 1 : 0);
+  const displayName =
+    studentName ||
+    (typeof user?.user_metadata?.["full_name"] === "string"
+      ? user.user_metadata["full_name"]
+      : "ShuttleX Student");
 
   return (
-    <div className="home-app">
-      <StudentMap
-        focusPoint={mapFocus}
-        riderLocation={riderLocation}
-        targetLocation={targetLocation}
-        targetLabel={targetLabel}
-        onMapPick={pickingMode ? handleMapPick : undefined}
-      />
-
-      <header className="home-top">
-        <div className="flex items-center gap-2 rounded-full bg-white px-3 py-1.5 shadow-md">
-          <Bike className="text-primary" size={18} />
-          <span className="font-extrabold tracking-tight text-slate-900">
-            shuttle<span className="text-primary">X</span>
-          </span>
-          <span className="rounded bg-primary/10 px-1.5 py-0.5 text-[10px] font-bold text-primary">
-            STUDENT
-          </span>
+    <div className="min-h-screen bg-white text-slate-900">
+      {/* Uber-style Top Navigation Bar */}
+      <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-slate-200 bg-white px-4 sm:px-8">
+        <div className="flex items-center gap-6">
+          <button
+            type="button"
+            className="text-xl font-extrabold tracking-tight text-slate-900"
+            onClick={() => setView("ride")}
+          >
+            Shuttle<span className="text-primary">X</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setView("ride")}
+            className={`flex h-14 items-center gap-1.5 border-b-2 px-1 text-sm font-semibold transition-colors ${
+              view === "ride"
+                ? "border-slate-900 text-slate-900"
+                : "border-transparent text-slate-500 hover:text-slate-900"
+            }`}
+          >
+            <Bike size={15} />
+            Ride
+          </button>
         </div>
 
-        {user && (
-          <div className="flex items-center gap-2">
-            <Button
-              variant="secondary"
-              size="sm"
-              className="rounded-full bg-white text-slate-900 shadow-md hover:bg-slate-100"
-              onClick={() => setShowDeposit(true)}
-            >
-              <Wallet size={15} className="text-primary" />
-              {money(walletKobo)}
-            </Button>
-            <Button
-              variant="secondary"
-              size="sm"
-              className="rounded-full bg-white text-slate-900 shadow-md hover:bg-slate-100"
-              onClick={() => setView((v) => (v === "dashboard" ? "ride" : "dashboard"))}
-            >
-              {view === "dashboard" ? (
-                <>
-                  <Bike size={15} /> Book Ride
-                </>
-              ) : (
-                <>
-                  <LayoutDashboard size={15} /> Dashboard
-                </>
+        <div className="relative flex items-center gap-2">
+          {user ? (
+            <>
+              <Button
+                variant="ghost"
+                size="sm"
+                className={`rounded-full text-xs font-semibold ${
+                  view === "activity" ? "bg-slate-100 text-slate-900" : "text-slate-700"
+                }`}
+                onClick={() => {
+                  setView((v) => (v === "activity" ? "ride" : "activity"));
+                  setShowProfileMenu(false);
+                }}
+              >
+                <LayoutList size={15} />
+                Activity
+              </Button>
+              <button
+                type="button"
+                aria-label="Open student profile menu"
+                className="flex items-center gap-1 rounded-full bg-slate-100 p-1.5 pr-2.5 text-slate-800 hover:bg-slate-200"
+                onClick={() => setShowProfileMenu((v) => !v)}
+              >
+                <span className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-300 text-slate-700">
+                  <UserRound size={15} />
+                </span>
+                <ChevronDown size={14} />
+              </button>
+
+              {showProfileMenu && (
+                <div className="absolute top-12 right-0 z-40 w-72 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xl">
+                  <div className="flex items-center justify-between gap-2 pb-3">
+                    <div className="min-w-0">
+                      <p className="truncate text-base font-bold text-slate-900">{displayName}</p>
+                      <p className="truncate text-xs text-slate-500">
+                        {user.email || studentPhone}
+                      </p>
+                    </div>
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-200 text-slate-600">
+                      <UserRound size={20} />
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2 pb-3">
+                    <button
+                      type="button"
+                      className="flex flex-col items-center gap-1 rounded-xl bg-slate-100 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-200"
+                      onClick={() => {
+                        setShowProfileMenu(false);
+                        setView("ride");
+                      }}
+                    >
+                      <HelpCircle size={16} />
+                      Help
+                    </button>
+                    <button
+                      type="button"
+                      className="flex flex-col items-center gap-1 rounded-xl bg-slate-100 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-200"
+                      onClick={() => {
+                        setShowProfileMenu(false);
+                        setShowDeposit(true);
+                      }}
+                    >
+                      <Wallet size={16} />
+                      Wallet
+                    </button>
+                    <button
+                      type="button"
+                      className="flex flex-col items-center gap-1 rounded-xl bg-slate-100 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-200"
+                      onClick={() => {
+                        setShowProfileMenu(false);
+                        setView("activity");
+                      }}
+                    >
+                      <LayoutList size={16} />
+                      Activity
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    className="flex w-full items-center justify-between border-y border-slate-100 py-3 text-left text-sm hover:bg-slate-50"
+                    onClick={() => {
+                      setShowProfileMenu(false);
+                      setShowDeposit(true);
+                    }}
+                  >
+                    <span className="text-slate-700">ShuttleX Cash</span>
+                    <strong className="font-bold text-slate-900">{money(walletKobo)}</strong>
+                  </button>
+
+                  <div className="mt-2 space-y-1">
+                    <button
+                      type="button"
+                      className="w-full rounded-lg px-2 py-2 text-left text-xs font-semibold text-slate-700 hover:bg-slate-100"
+                      onClick={() => {
+                        setShowProfileMenu(false);
+                        setView("activity");
+                      }}
+                    >
+                      Manage account & rides
+                    </button>
+                    <button
+                      type="button"
+                      className="w-full rounded-lg bg-slate-50 py-2 text-center text-xs font-bold text-red-600 hover:bg-red-50"
+                      onClick={() => void supabase.auth.signOut()}
+                    >
+                      Sign out
+                    </button>
+                  </div>
+                </div>
               )}
+            </>
+          ) : (
+            <Button size="sm" className="rounded-full bg-slate-900 text-white" onClick={() => setShowSignIn(true)}>
+              Sign in
             </Button>
-            <Button
-              variant="secondary"
-              size="icon"
-              className="map-button bg-white text-slate-900"
-              aria-label="Sign out"
-              onClick={() => void supabase.auth.signOut()}
-            >
-              <LogOut size={18} />
-            </Button>
-          </div>
-        )}
+          )}
+        </div>
       </header>
 
       {pickingMode && (
-        <div className="fixed top-20 left-1/2 z-30 -translate-x-1/2 rounded-full bg-slate-900 px-4 py-2 text-xs font-semibold text-white shadow-lg">
+        <div className="fixed top-16 left-1/2 z-30 -translate-x-1/2 rounded-full bg-slate-900 px-4 py-2 text-xs font-semibold text-white shadow-lg">
           Tap anywhere on the map to set {pickingMode}{" "}
           <button type="button" className="ml-2 underline" onClick={() => setPickingMode(null)}>
             Cancel
@@ -500,386 +599,148 @@ export function StudentHome() {
         </div>
       )}
 
-      {user && view === "dashboard" ? (
-        <main className="fixed inset-x-0 top-16 bottom-0 z-20 overflow-y-auto bg-slate-50/95 p-4">
-          <div className="mx-auto max-w-2xl space-y-4 pb-8">
-            <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-              <div className="flex items-center justify-between gap-3">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-11 w-11 items-center justify-center rounded-full bg-primary/10 text-primary">
-                    <UserRound size={22} />
-                  </div>
-                  <div>
-                    <h1 className="text-base font-bold text-slate-900">
-                      {studentName ||
-                        (typeof user.user_metadata?.["full_name"] === "string"
-                          ? user.user_metadata["full_name"]
-                          : "ShuttleX Student")}
-                    </h1>
-                    <p className="text-xs text-slate-500">
-                      {user.email || studentPhone || "UNIOSUN Campus Rider"}
-                    </p>
-                  </div>
-                </div>
-                <Button size="sm" onClick={() => setView("ride")}>
-                  <Bike size={15} /> Order Ride
-                </Button>
-              </div>
-              {(studentPhone || user.phone) && (
-                <p className="mt-2 text-xs text-slate-500">
-                  Phone: <strong className="text-slate-700">{studentPhone || user.phone}</strong>
-                </p>
-              )}
-            </section>
-
-            <section className="rounded-2xl border border-primary/20 bg-white p-4 shadow-sm">
-              <div className="flex items-center justify-between gap-3">
-                <div>
-                  <p className="text-[11px] font-semibold uppercase text-slate-500">
-                    Student Wallet Balance
-                  </p>
-                  <p className="mt-0.5 text-2xl font-extrabold text-primary">
-                    {money(walletKobo)}
-                  </p>
-                </div>
-                <Button size="sm" onClick={() => setShowDeposit(true)}>
-                  <Wallet size={15} /> Deposit Funds
-                </Button>
-              </div>
-              {walletTransactions.length > 0 && (
-                <div className="mt-3 space-y-1.5 border-t border-slate-100 pt-3">
-                  <p className="text-[11px] font-semibold uppercase text-slate-500">
-                    Recent Wallet Activity
-                  </p>
-                  {walletTransactions.slice(0, 5).map((tx) => (
-                    <div key={tx.id} className="flex items-center justify-between text-xs">
-                      <span className="truncate pr-2 text-slate-600">{tx.label}</span>
-                      <span
-                        className={
-                          tx.type === "ride_payment"
-                            ? "shrink-0 font-semibold text-slate-700"
-                            : "shrink-0 font-semibold text-primary"
-                        }
-                      >
-                        {tx.type === "ride_payment" ? "-" : "+"}
-                        {money(tx.amount_kobo)}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-
-            <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-              <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
-                <p className="text-[11px] font-semibold uppercase text-slate-500">Total Rides</p>
-                <p className="mt-1 text-xl font-extrabold text-slate-900">{totalRidesCount}</p>
-              </div>
-              <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
-                <p className="text-[11px] font-semibold uppercase text-slate-500">Completed</p>
-                <p className="mt-1 text-xl font-extrabold text-primary">{completedRides.length}</p>
-              </div>
-              <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
-                <p className="text-[11px] font-semibold uppercase text-slate-500">Total Spent</p>
-                <p className="mt-1 flex items-center gap-1 text-lg font-extrabold text-slate-900">
-                  <Wallet size={15} className="text-primary" />
-                  {money(totalSpentKobo)}
-                </p>
-              </div>
-              <div className="rounded-2xl border border-slate-200 bg-white p-3.5 shadow-sm">
-                <p className="text-[11px] font-semibold uppercase text-slate-500">Riders Online</p>
-                <p className="mt-1 text-xl font-extrabold text-primary">
-                  {stateQuery.data?.onlineRidersCount ?? 0}
-                </p>
-              </div>
-            </section>
-
-            {activeRide && (
-              <section className="rounded-2xl border border-primary/30 bg-white p-4 shadow-sm">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2.5 py-0.5 text-xs font-bold capitalize text-primary">
-                      Active · {label(activeRide.status)}
-                    </span>
-                    <p className="mt-1.5 text-sm font-bold text-slate-900">
-                      {activeRide.pickup} → {activeRide.destination}
-                    </p>
-                  </div>
-                  <Button size="sm" onClick={() => setView("ride")}>
-                    Track Live
-                  </Button>
-                </div>
-              </section>
-            )}
-
-            <section className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
-              <h2 className="text-sm font-bold text-slate-900">Ride History</h2>
-              {history.length === 0 ? (
-                <p className="py-8 text-center text-xs text-slate-500">
-                  No past rides yet. Order your first campus ride from the map!
-                </p>
-              ) : (
-                <div className="mt-3 space-y-2">
-                  {history.map((item) => {
-                    const needsPayment =
-                      !["CANCELLED", "EXPIRED"].includes(item.status) &&
-                      item.payment_status !== "PAID" &&
-                      item.payment_status !== "REFUNDED";
-                    return (
-                      <div
-                        key={item.id}
-                        className="flex items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50/70 p-3 text-xs"
-                      >
-                        <div className="min-w-0 pr-2">
-                          <p className="truncate font-semibold text-slate-900">
-                            {item.pickup} → {item.destination}
-                          </p>
-                          <p className="mt-0.5 capitalize text-slate-500">
-                            {label(item.status)} · {new Date(item.created_at).toLocaleDateString()}
-                          </p>
-                        </div>
-                        <div className="flex shrink-0 items-center gap-2">
-                          {needsPayment && (
-                            <Button
-                              size="sm"
-                              disabled={busy}
-                              onClick={() => void handlePayPending(item.id, item.fare_kobo)}
-                            >
-                              Pay
-                            </Button>
-                          )}
-                          <span className="font-bold text-primary">{money(item.fare_kobo)}</span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
+      {user && view === "activity" ? (
+        <main className="mx-auto max-w-3xl space-y-4 px-4 py-6 sm:px-8">
+          <div className="flex items-center justify-between">
+            <h1 className="text-2xl font-bold text-slate-900">Activity & Wallet</h1>
+            <Button variant="outline" size="sm" onClick={() => setView("ride")}>
+              <Bike size={15} /> Back to Ride
+            </Button>
           </div>
-        </main>
-      ) : (
-        <div className="fixed inset-x-0 bottom-0 z-20 mx-auto max-w-lg p-3 sm:p-4">
-          <div className="max-h-[72vh] overflow-y-auto rounded-2xl border border-slate-200 bg-white p-4 text-slate-900 shadow-2xl">
-            {authLoading ? (
-              <div className="flex items-center justify-center gap-2 py-8 text-slate-500">
-                <LoaderCircle className="animate-spin" size={18} />
-                Loading ShuttleX Student...
+
+          <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <p className="text-xs font-semibold uppercase text-slate-500">ShuttleX Cash</p>
+                <p className="mt-0.5 text-3xl font-extrabold text-slate-900">{money(walletKobo)}</p>
               </div>
-            ) : !user ? (
-              <div className="space-y-3 text-center">
-                <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-primary/10 text-primary">
-                  <UserRound size={22} />
-                </div>
-                <h1 className="text-lg font-bold">Order a campus bike ride</h1>
-                <p className="text-xs text-slate-500">
-                  Sign in with your student email or phone to request rides around UNIOSUN and track
-                  your rider live.
-                </p>
-                <Button className="w-full" onClick={() => setShowSignIn(true)}>
-                  Sign in to order a ride
-                </Button>
-              </div>
-            ) : activeRide ? (
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-2.5 py-1 text-xs font-bold capitalize text-primary">
-                    {["REQUESTED", "OFFERED"].includes(activeRide.status) && (
-                      <LoaderCircle className="animate-spin" size={13} />
-                    )}
-                    {label(activeRide.status)}
-                  </span>
-                  <span className="text-base font-extrabold text-primary">
-                    {money(activeRide.fare_kobo)}
-                  </span>
-                </div>
-
-                <div className="rounded-xl bg-slate-100 p-3 text-xs">
-                  <div className="flex items-start gap-2">
-                    <MapPin className="mt-0.5 shrink-0 text-primary" size={14} />
-                    <div>
-                      <p className="text-[10px] font-semibold uppercase text-slate-500">Pickup</p>
-                      <p className="font-semibold">{activeRide.pickup}</p>
-                    </div>
-                  </div>
-                  <div className="mt-2 flex items-start gap-2">
-                    <Navigation className="mt-0.5 shrink-0 text-slate-900" size={14} />
-                    <div>
-                      <p className="text-[10px] font-semibold uppercase text-slate-500">
-                        Destination
-                      </p>
-                      <p className="font-semibold">{activeRide.destination}</p>
-                    </div>
-                  </div>
-                </div>
-
-                {["REQUESTED", "OFFERED"].includes(activeRide.status) && (
-                  <div className="space-y-2 rounded-xl border border-primary/20 bg-primary/5 p-3 text-xs">
-                    <p className="font-semibold text-slate-900">
-                      {(stateQuery.data?.pendingOffersCount ?? 0) > 0
-                        ? `Pinging ${stateQuery.data?.pendingOffersCount} online rider${stateQuery.data?.pendingOffersCount === 1 ? "" : "s"}...`
-                        : "Searching for available riders nearby..."}
-                    </p>
-                    <p className="text-slate-600">
-                      Riders receive an instant alarm ping. As soon as a rider accepts, their
-                      details and your 4-digit trip PIN will appear here.
-                    </p>
-                    <div className="flex gap-2 pt-1">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="flex-1"
-                        disabled={busy}
-                        onClick={() => void handleReping()}
-                      >
-                        <RefreshCw size={14} />
-                        Ping Riders Again
-                      </Button>
-                      <Button
-                        variant="destructive"
-                        size="sm"
-                        className="flex-1"
-                        disabled={busy}
-                        onClick={() => void handleCancel()}
-                      >
-                        Cancel Ride
-                      </Button>
-                    </div>
-                  </div>
-                )}
-
-                {rider && (
-                  <div className="flex items-center justify-between rounded-xl border border-slate-200 p-3">
-                    <div>
-                      <p className="text-xs text-slate-500">Your Rider</p>
-                      <p className="font-bold">{rider.full_name || "ShuttleX Rider"}</p>
-                      <p className="text-xs text-slate-500">
-                        {[rider.vehicle_type, rider.vehicle_details].filter(Boolean).join(" · ") ||
-                          "Campus Bike"}
-                      </p>
-                      {riderDistanceMeters !== null && (
-                        <p className="mt-0.5 text-xs font-semibold text-primary">
-                          Live GPS ·{" "}
-                          {riderDistanceMeters < 1000
-                            ? `${riderDistanceMeters} m`
-                            : `${(riderDistanceMeters / 1000).toFixed(1)} km`}{" "}
-                          {activeRide.status === "IN_PROGRESS" ? "to destination" : "away"}
-                        </p>
-                      )}
-                    </div>
-                    <div className="flex h-10 w-10 items-center justify-center rounded-full bg-primary/10 text-primary">
-                      <Bike size={20} />
-                    </div>
-                  </div>
-                )}
-
-                {savedPin &&
-                  ["ACCEPTED", "ARRIVING_AT_PICKUP", "ARRIVED_AT_PICKUP"].includes(
-                    activeRide.status,
-                  ) && (
-                    <div className="rounded-xl border border-primary/30 bg-primary/5 p-3 text-center">
-                      <div className="flex items-center justify-center gap-1.5 text-xs font-semibold text-primary">
-                        <KeyRound size={14} />
-                        Trip Start PIN
-                      </div>
-                      <p className="mt-1 font-mono text-2xl font-extrabold tracking-[0.3em]">
-                        {savedPin}
-                      </p>
-                      <p className="mt-1 text-[11px] text-slate-500">
-                        {activeRide.pin_verified
-                          ? "PIN verified! Rider is ready to start."
-                          : "Share this 4-digit PIN with your rider at pickup."}
-                      </p>
-                    </div>
-                  )}
-
-                {activeRide.status === "IN_PROGRESS" && (
-                  <div className="flex items-center gap-2 rounded-xl bg-primary/10 p-3 text-xs font-semibold text-primary">
-                    <ShieldCheck size={16} />
-                    Trip in progress — heading to {activeRide.destination}.
-                  </div>
-                )}
-
-                {activeRide.status === "COMPLETED_PENDING_PAYMENT" && (
-                  <div className="space-y-2 rounded-xl border border-primary/30 bg-primary/5 p-3 text-xs">
-                    <div className="flex items-center gap-1.5 font-bold text-primary">
-                      <CheckCircle2 size={15} />
-                      Arrived at destination!
-                    </div>
-                    <p className="text-slate-600">
-                      Fare: <strong>{money(activeRide.fare_kobo)}</strong> · Payment status:{" "}
-                      <span className="capitalize">{label(activeRide.payment_status)}</span>
-                    </p>
-                    <Button
-                      className="primary-action w-full"
-                      size="sm"
-                      disabled={busy}
-                      onClick={() =>
-                        void handlePayPending(activeRide.id, activeRide.fare_kobo)
+              <Button className="bg-slate-900 text-white hover:bg-slate-800" onClick={() => setShowDeposit(true)}>
+                <Wallet size={15} /> Deposit Funds
+              </Button>
+            </div>
+            {walletTransactions.length > 0 && (
+              <div className="mt-4 space-y-2 border-t border-slate-100 pt-3">
+                <p className="text-xs font-semibold uppercase text-slate-500">Recent Wallet Activity</p>
+                {walletTransactions.slice(0, 6).map((tx) => (
+                  <div key={tx.id} className="flex items-center justify-between text-xs">
+                    <span className="truncate pr-2 text-slate-600">{tx.label}</span>
+                    <span
+                      className={
+                        tx.type === "ride_payment"
+                          ? "shrink-0 font-semibold text-slate-800"
+                          : "shrink-0 font-semibold text-primary"
                       }
                     >
-                      {busy ? <LoaderCircle className="animate-spin" size={14} /> : <Wallet size={14} />}
-                      {activeRide.payment_status === "PAID"
-                        ? "Confirm & Credit Rider"
-                        : `Pay Pending Ride · ${money(activeRide.fare_kobo)}`}
-                    </Button>
+                      {tx.type === "ride_payment" ? "-" : "+"}
+                      {money(tx.amount_kobo)}
+                    </span>
                   </div>
-                )}
-
-                {["ACCEPTED", "ARRIVING_AT_PICKUP"].includes(activeRide.status) && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="w-full"
-                    disabled={busy}
-                    onClick={() => void handleCancel()}
-                  >
-                    Cancel Ride
-                  </Button>
-                )}
-
-                {info && <p className="text-xs font-medium text-primary">{info}</p>}
-                {error && (
-                  <p className="form-error" role="alert">
-                    {error}
-                  </p>
-                )}
+                ))}
               </div>
-            ) : (
-              <div className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <h1 className="text-base font-bold">Where are you going?</h1>
-                  <span className="inline-flex items-center gap-1 rounded-full bg-primary/10 px-2.5 py-0.5 text-[11px] font-semibold text-primary">
-                    <Bike size={12} />
-                    {stateQuery.data?.onlineRidersCount ?? 0} riders online
-                  </span>
-                </div>
+            )}
+          </section>
 
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-slate-500">Pickup</span>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        className="inline-flex items-center gap-1 font-semibold text-primary hover:underline"
-                        onClick={useCurrentGpsForPickup}
-                        disabled={locating}
-                      >
-                        <LocateFixed size={12} />
-                        {locating ? "Locating..." : "Use GPS"}
-                      </button>
-                      <button
-                        type="button"
-                        className="font-semibold text-slate-500 hover:underline"
-                        onClick={() => setPickingMode("pickup")}
-                      >
-                        Tap map
-                      </button>
+          <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+            <div className="rounded-xl border border-slate-200 p-3.5">
+              <p className="text-[11px] font-semibold uppercase text-slate-500">Total Rides</p>
+              <p className="mt-1 text-xl font-extrabold">{totalRidesCount}</p>
+            </div>
+            <div className="rounded-xl border border-slate-200 p-3.5">
+              <p className="text-[11px] font-semibold uppercase text-slate-500">Completed</p>
+              <p className="mt-1 text-xl font-extrabold text-primary">{completedRides.length}</p>
+            </div>
+            <div className="rounded-xl border border-slate-200 p-3.5">
+              <p className="text-[11px] font-semibold uppercase text-slate-500">Total Spent</p>
+              <p className="mt-1 text-xl font-extrabold">{money(totalSpentKobo)}</p>
+            </div>
+            <div className="rounded-xl border border-slate-200 p-3.5">
+              <p className="text-[11px] font-semibold uppercase text-slate-500">Riders Online</p>
+              <p className="mt-1 text-xl font-extrabold text-primary">{onlineRidersCount}</p>
+            </div>
+          </section>
+
+          <section className="rounded-2xl border border-slate-200 p-5">
+            <h2 className="text-base font-bold text-slate-900">Past Rides</h2>
+            {history.length === 0 ? (
+              <p className="py-8 text-center text-xs text-slate-500">
+                No past rides yet. Order your first campus ride!
+              </p>
+            ) : (
+              <div className="mt-3 space-y-2">
+                {history.map((item) => {
+                  const needsPayment =
+                    !["CANCELLED", "EXPIRED"].includes(item.status) &&
+                    item.payment_status !== "PAID" &&
+                    item.payment_status !== "REFUNDED";
+                  return (
+                    <div
+                      key={item.id}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50 p-3 text-xs"
+                    >
+                      <div className="min-w-0 pr-2">
+                        <p className="truncate font-semibold text-slate-900">
+                          {item.pickup} → {item.destination}
+                        </p>
+                        <p className="mt-0.5 capitalize text-slate-500">
+                          {label(item.status)} · {new Date(item.created_at).toLocaleDateString()}
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-2">
+                        {needsPayment && (
+                          <Button
+                            size="sm"
+                            disabled={busy}
+                            onClick={() => void handlePayPending(item.id, item.fare_kobo)}
+                          >
+                            Pay
+                          </Button>
+                        )}
+                        <span className="font-bold text-slate-900">{money(item.fare_kobo)}</span>
+                      </div>
                     </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </main>
+      ) : (
+        /* Uber-style 3-Column Ride Layout */
+        <main className="mx-auto grid max-w-[1400px] grid-cols-1 gap-6 px-4 py-5 sm:px-8 lg:grid-cols-[310px_1fr_430px] xl:grid-cols-[320px_1fr_520px]">
+          {/* Left Column: "Get a ride" card */}
+          <section className="self-start rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+            <h1 className="mb-3 text-lg font-bold text-slate-900">Get a ride</h1>
+
+            <div className="space-y-2.5">
+              <div>
+                <div className="mb-1 flex items-center justify-between text-[11px] text-slate-500">
+                  <span className="font-semibold">Pickup location</span>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-1 font-semibold text-primary hover:underline"
+                      onClick={useCurrentGpsForPickup}
+                      disabled={locating || !!activeRide}
+                    >
+                      <LocateFixed size={11} />
+                      {locating ? "Locating..." : "GPS"}
+                    </button>
+                    <button
+                      type="button"
+                      className="font-semibold text-slate-600 hover:underline"
+                      onClick={() => setPickingMode("pickup")}
+                      disabled={!!activeRide}
+                    >
+                      Tap map
+                    </button>
                   </div>
+                </div>
+                <div className="relative flex items-center rounded-lg bg-slate-100 px-3">
+                  <span className="h-2.5 w-2.5 shrink-0 rounded-full bg-slate-900" />
                   <select
                     aria-label="Pickup location"
-                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium"
+                    disabled={!!activeRide}
+                    className="w-full bg-transparent py-2.5 pl-2.5 text-xs font-medium text-slate-900 focus:outline-none"
                     value={
                       CAMPUS_LANDMARKS.find((l) => l.name === pickup?.label)?.id ?? "custom-pickup"
                     }
@@ -899,26 +760,31 @@ export function StudentHome() {
                     )}
                     {CAMPUS_LANDMARKS.map((l) => (
                       <option key={l.id} value={l.id}>
-                        {l.name} — {l.subtitle}
+                        {l.name}
                       </option>
                     ))}
                   </select>
                 </div>
+              </div>
 
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="font-semibold text-slate-500">Destination</span>
-                    <button
-                      type="button"
-                      className="font-semibold text-slate-500 hover:underline"
-                      onClick={() => setPickingMode("destination")}
-                    >
-                      Tap map
-                    </button>
-                  </div>
+              <div>
+                <div className="mb-1 flex items-center justify-between text-[11px] text-slate-500">
+                  <span className="font-semibold">Dropoff location</span>
+                  <button
+                    type="button"
+                    className="font-semibold text-slate-600 hover:underline"
+                    onClick={() => setPickingMode("destination")}
+                    disabled={!!activeRide}
+                  >
+                    Tap map
+                  </button>
+                </div>
+                <div className="relative flex items-center rounded-lg bg-slate-100 px-3">
+                  <span className="h-2.5 w-2.5 shrink-0 rounded-[2px] bg-slate-900" />
                   <select
                     aria-label="Destination location"
-                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium"
+                    disabled={!!activeRide}
+                    className="w-full bg-transparent py-2.5 pl-2.5 text-xs font-medium text-slate-900 focus:outline-none"
                     value={
                       CAMPUS_LANDMARKS.find((l) => l.name === destination?.label)?.id ??
                       "custom-dest"
@@ -939,90 +805,311 @@ export function StudentHome() {
                     )}
                     {CAMPUS_LANDMARKS.map((l) => (
                       <option key={l.id} value={l.id}>
-                        {l.name} — {l.subtitle}
+                        {l.name}
                       </option>
                     ))}
                   </select>
                 </div>
+              </div>
 
-                <div className="grid grid-cols-2 gap-2">
+              <div className="flex items-center gap-2 rounded-lg bg-slate-100 px-3 py-2 text-xs font-medium text-slate-700">
+                <Clock size={14} className="text-slate-900" />
+                Pickup now
+              </div>
+
+              {user && !activeRide && (
+                <div className="grid grid-cols-1 gap-2 pt-1">
                   <Input
-                    placeholder="Your name"
+                    placeholder="Your full name"
                     value={studentName}
                     onChange={(e) => setStudentName(e.target.value)}
-                    className="h-9 text-xs"
+                    className="h-9 bg-slate-50 text-xs"
                   />
                   <Input
-                    placeholder="Phone (080...)"
+                    placeholder="Phone (e.g. 08012345678)"
                     value={studentPhone}
                     onChange={(e) => setStudentPhone(e.target.value)}
-                    className="h-9 text-xs"
+                    className="h-9 bg-slate-50 text-xs"
                   />
                 </div>
+              )}
+            </div>
+          </section>
 
-                {pickup && destination && (
-                  <div className="space-y-1.5 rounded-xl bg-slate-100 px-3 py-2 text-xs">
-                    <div className="flex items-center justify-between">
-                      <span className="inline-flex items-center gap-1.5 text-slate-600">
-                        <Clock size={13} />
-                        {(displayDistance / 1000).toFixed(1)} km · ~{Math.ceil(displayDuration / 60)}{" "}
-                        min
-                      </span>
-                      <span className="text-sm font-extrabold text-primary">
-                        {money(displayFare)}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between border-t border-slate-200/80 pt-1.5">
-                      <span className="text-slate-500">
-                        Wallet: <strong className="text-slate-800">{money(walletKobo)}</strong>
-                      </span>
-                      <button
-                        type="button"
-                        className="font-semibold text-primary hover:underline"
-                        onClick={() => setShowDeposit(true)}
-                      >
-                        + Deposit
-                      </button>
-                    </div>
+          {/* Center Column: "Choose a ride" / Active Ride + Sticky Bottom Payment Bar */}
+          <section className="flex min-h-[420px] flex-col justify-between lg:h-[calc(100vh-110px)]">
+            <div className="space-y-4 overflow-y-auto pr-1">
+              <h2 className="text-2xl font-bold text-slate-900">
+                {activeRide ? "Your trip" : "Choose a ride"}
+              </h2>
+
+              {authLoading ? (
+                <div className="flex items-center gap-2 py-8 text-sm text-slate-500">
+                  <LoaderCircle className="animate-spin" size={18} />
+                  Loading ShuttleX Student...
+                </div>
+              ) : !user ? (
+                <div className="rounded-2xl border border-slate-200 bg-slate-50 p-6 text-center">
+                  <p className="text-sm font-semibold text-slate-900">
+                    Sign in to request a campus bike ride
+                  </p>
+                  <p className="mt-1 text-xs text-slate-500">
+                    Choose your payment method, ping nearby riders, and track your rider live on the
+                    map.
+                  </p>
+                  <Button
+                    className="mt-4 bg-slate-900 text-white hover:bg-slate-800"
+                    onClick={() => setShowSignIn(true)}
+                  >
+                    Sign in to continue
+                  </Button>
+                </div>
+              ) : activeRide ? (
+                <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-1.5 rounded-full bg-primary/10 px-3 py-1 text-xs font-bold capitalize text-primary">
+                      {["REQUESTED", "OFFERED"].includes(activeRide.status) && (
+                        <LoaderCircle className="animate-spin" size={13} />
+                      )}
+                      {label(activeRide.status)}
+                    </span>
+                    <span className="text-lg font-extrabold text-slate-900">
+                      {money(activeRide.fare_kobo)}
+                    </span>
                   </div>
-                )}
 
-                {!hasEnoughBalance && (
-                  <p className="rounded-lg bg-amber-50 px-3 py-2 text-xs font-medium text-amber-800">
-                    Deposit at least {money(displayFare - walletKobo)} to pay for this ride before
-                    pinging riders.
+                  <p className="text-xs text-slate-600">
+                    <strong>{activeRide.pickup}</strong> → <strong>{activeRide.destination}</strong>
                   </p>
-                )}
 
-                {info && <p className="text-xs font-medium text-primary">{info}</p>}
-                {error && (
-                  <p className="form-error" role="alert">
-                    {error}
-                  </p>
-                )}
+                  {["REQUESTED", "OFFERED"].includes(activeRide.status) && (
+                    <div className="space-y-2 rounded-xl bg-slate-50 p-3 text-xs">
+                      <p className="font-semibold text-slate-900">
+                        {(stateQuery.data?.pendingOffersCount ?? 0) > 0
+                          ? `Pinging ${stateQuery.data?.pendingOffersCount} online rider${stateQuery.data?.pendingOffersCount === 1 ? "" : "s"}...`
+                          : "Searching for available riders nearby..."}
+                      </p>
+                      <div className="flex gap-2">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          className="flex-1"
+                          disabled={busy}
+                          onClick={() => void handleReping()}
+                        >
+                          <RefreshCw size={13} /> Ping Again
+                        </Button>
+                        <Button
+                          variant="destructive"
+                          size="sm"
+                          className="flex-1"
+                          disabled={busy}
+                          onClick={() => void handleCancel()}
+                        >
+                          Cancel
+                        </Button>
+                      </div>
+                    </div>
+                  )}
+
+                  {rider && (
+                    <div className="flex items-center justify-between rounded-xl border border-slate-200 p-3">
+                      <div>
+                        <p className="text-[11px] uppercase text-slate-500">Your Rider</p>
+                        <p className="font-bold text-slate-900">
+                          {rider.full_name || "ShuttleX Rider"}
+                        </p>
+                        <p className="text-xs text-slate-500">
+                          {[rider.vehicle_type, rider.vehicle_details].filter(Boolean).join(" · ") ||
+                            "Campus Bike"}
+                        </p>
+                        {riderDistanceMeters !== null && (
+                          <p className="mt-0.5 text-xs font-semibold text-primary">
+                            Live GPS ·{" "}
+                            {riderDistanceMeters < 1000
+                              ? `${riderDistanceMeters} m`
+                              : `${(riderDistanceMeters / 1000).toFixed(1)} km`}{" "}
+                            {activeRide.status === "IN_PROGRESS" ? "to destination" : "away"}
+                          </p>
+                        )}
+                      </div>
+                      <div className="flex h-10 w-10 items-center justify-center rounded-full bg-slate-900 text-white">
+                        <Bike size={18} />
+                      </div>
+                    </div>
+                  )}
+
+                  {savedPin &&
+                    ["ACCEPTED", "ARRIVING_AT_PICKUP", "ARRIVED_AT_PICKUP"].includes(
+                      activeRide.status,
+                    ) && (
+                      <div className="rounded-xl border border-primary/30 bg-primary/5 p-3 text-center">
+                        <div className="flex items-center justify-center gap-1.5 text-xs font-semibold text-primary">
+                          <KeyRound size={14} /> Trip Start PIN
+                        </div>
+                        <p className="mt-1 font-mono text-2xl font-extrabold tracking-[0.3em]">
+                          {savedPin}
+                        </p>
+                        <p className="mt-1 text-[11px] text-slate-500">
+                          {activeRide.pin_verified
+                            ? "PIN verified! Rider is ready to start."
+                            : "Share this 4-digit PIN with your rider at pickup."}
+                        </p>
+                      </div>
+                    )}
+
+                  {activeRide.status === "IN_PROGRESS" && (
+                    <div className="flex items-center gap-2 rounded-xl bg-primary/10 p-3 text-xs font-semibold text-primary">
+                      <ShieldCheck size={16} />
+                      Trip in progress — heading to {activeRide.destination}.
+                    </div>
+                  )}
+
+                  {activeRide.status === "COMPLETED_PENDING_PAYMENT" && (
+                    <div className="space-y-2 rounded-xl border border-primary/30 bg-primary/5 p-3 text-xs">
+                      <div className="flex items-center gap-1.5 font-bold text-primary">
+                        <CheckCircle2 size={15} /> Arrived at destination!
+                      </div>
+                      <p className="text-slate-600">
+                        Fare: <strong>{money(activeRide.fare_kobo)}</strong> · Payment:{" "}
+                        <span className="capitalize">{label(activeRide.payment_status)}</span>
+                      </p>
+                      <Button
+                        className="w-full bg-slate-900 text-white hover:bg-slate-800"
+                        size="sm"
+                        disabled={busy}
+                        onClick={() => void handlePayPending(activeRide.id, activeRide.fare_kobo)}
+                      >
+                        {busy ? <LoaderCircle className="animate-spin" size={14} /> : <Wallet size={14} />}
+                        {activeRide.payment_status === "PAID"
+                          ? "Confirm & Credit Rider"
+                          : `Pay Pending Ride · ${money(activeRide.fare_kobo)}`}
+                      </Button>
+                    </div>
+                  )}
+
+                  {["ACCEPTED", "ARRIVING_AT_PICKUP"].includes(activeRide.status) && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="w-full"
+                      disabled={busy}
+                      onClick={() => void handleCancel()}
+                    >
+                      Cancel Ride
+                    </Button>
+                  )}
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {/* Ride Option Card (Uber style) */}
+                  <div className="flex items-center justify-between rounded-xl border-2 border-slate-900 bg-white p-4 shadow-sm">
+                    <div className="flex items-center gap-3">
+                      <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-slate-100 text-slate-900">
+                        <Bike size={24} />
+                      </div>
+                      <div>
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-slate-900">ShuttleX Bike</span>
+                          <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] font-semibold text-slate-700">
+                            {onlineRidersCount} online
+                          </span>
+                        </div>
+                        <p className="text-xs text-slate-500">
+                          {(displayDistance / 1000).toFixed(1)} km · ~{Math.ceil(displayDuration / 60)}{" "}
+                          min trip
+                        </p>
+                      </div>
+                    </div>
+                    <span className="text-base font-extrabold text-slate-900">
+                      {money(displayFare)}
+                    </span>
+                  </div>
+
+                  {onlineRidersCount === 0 && (
+                    <div className="flex flex-col items-center gap-2 rounded-xl border border-amber-200 bg-amber-50/70 p-4 text-center">
+                      <AlertTriangle className="text-amber-500" size={24} />
+                      <p className="text-xs font-medium text-slate-700">
+                        No riders are currently online at this pickup location. You can still
+                        request and wait for a rider to come online.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {info && <p className="text-xs font-medium text-primary">{info}</p>}
+              {error && (
+                <p className="form-error" role="alert">
+                  {error}
+                </p>
+              )}
+            </div>
+
+            {/* Uber-style Sticky Bottom Payment Selector + Request Button */}
+            {user && !activeRide && (
+              <div className="mt-4 flex flex-col gap-2 rounded-2xl border border-slate-200 bg-white p-3 shadow-lg sm:flex-row sm:items-center">
+                <div className="flex flex-1 items-center gap-2 rounded-lg px-2 py-1 hover:bg-slate-50">
+                  {paymentMethod === "wallet" ? (
+                    <Wallet size={16} className="shrink-0 text-primary" />
+                  ) : (
+                    <Banknote size={16} className="shrink-0 text-slate-700" />
+                  )}
+                  <select
+                    aria-label="Choose payment method"
+                    className="w-full bg-transparent text-xs font-semibold text-slate-900 focus:outline-none"
+                    value={paymentMethod}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (val === "deposit") {
+                        setShowDeposit(true);
+                      } else {
+                        setPaymentMethod(val as "wallet" | "cash");
+                      }
+                    }}
+                  >
+                    <option value="wallet">ShuttleX Wallet ({money(walletKobo)})</option>
+                    <option value="cash">Cash on Arrival</option>
+                    <option value="deposit">+ Deposit to Wallet</option>
+                  </select>
+                </div>
 
                 {hasEnoughBalance ? (
                   <Button
-                    className="primary-action w-full"
+                    className="h-11 rounded-xl bg-slate-900 px-6 text-xs font-bold text-white hover:bg-slate-800 sm:w-auto"
                     disabled={busy}
                     onClick={() => void handleOrderRide()}
                   >
-                    {busy ? <LoaderCircle className="animate-spin" /> : <Bike />}
-                    Pay & Order Ride · {money(displayFare)}
+                    {busy ? <LoaderCircle className="animate-spin" size={15} /> : null}
+                    {paymentMethod === "wallet"
+                      ? `Pay & Request · ${money(displayFare)}`
+                      : `Request Bike · ${money(displayFare)}`}
                   </Button>
                 ) : (
                   <Button
-                    className="primary-action w-full"
+                    className="h-11 rounded-xl bg-slate-900 px-6 text-xs font-bold text-white hover:bg-slate-800 sm:w-auto"
                     onClick={() => setShowDeposit(true)}
                   >
-                    <Wallet size={16} />
-                    Deposit {money(displayFare - walletKobo)} to Order
+                    Deposit {money(displayFare - walletKobo)}
                   </Button>
                 )}
               </div>
             )}
-          </div>
-        </div>
+          </section>
+
+          {/* Right Column: Uber-style Map */}
+          <section className="h-[380px] lg:h-[calc(100vh-110px)]">
+            <StudentMap
+              pickup={mapPickup}
+              pickupLabel={activeRide ? activeRide.pickup : pickup?.label}
+              destination={mapDestination}
+              destinationLabel={activeRide ? activeRide.destination : destination?.label}
+              riderLocation={riderLocation}
+              encodedPolyline={routeQuery.data?.encodedPolyline ?? null}
+              onMapPick={pickingMode ? handleMapPick : undefined}
+            />
+          </section>
+        </main>
       )}
 
       {showDeposit && (
@@ -1034,14 +1121,13 @@ export function StudentHome() {
         >
           <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-5 text-slate-900 shadow-2xl">
             <div className="mb-3 flex items-center justify-between">
-              <h2 className="text-base font-bold">Deposit to Wallet</h2>
+              <h2 className="text-base font-bold">Deposit to ShuttleX Cash</h2>
               <Button variant="ghost" size="icon" onClick={() => setShowDeposit(false)}>
                 <X size={18} />
               </Button>
             </div>
             <p className="mb-3 text-xs text-slate-500">
               Current balance: <strong className="text-slate-900">{money(walletKobo)}</strong>.
-              Rides are paid upfront from your wallet before pinging riders.
             </p>
             <div className="mb-3 grid grid-cols-4 gap-2">
               {["500", "1000", "2000", "5000"].map((preset) => (
@@ -1070,7 +1156,11 @@ export function StudentHome() {
                 {error}
               </p>
             )}
-            <Button className="w-full" disabled={busy} onClick={() => void handleDeposit()}>
+            <Button
+              className="w-full bg-slate-900 text-white hover:bg-slate-800"
+              disabled={busy}
+              onClick={() => void handleDeposit()}
+            >
               {busy ? <LoaderCircle className="animate-spin" size={16} /> : <Wallet size={16} />}
               Deposit ₦{Number(depositAmount || 0).toLocaleString()}
             </Button>

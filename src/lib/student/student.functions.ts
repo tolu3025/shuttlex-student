@@ -186,28 +186,37 @@ export const requestStudentRide = createServerFn({ method: "POST" })
       data.destinationLng,
     );
     const fareKobo = calculateFareKobo(metrics.distanceMeters);
+    const isWallet = data.paymentMethod === "wallet";
 
-    const wallet = await getStudentWallet(uid);
-    if (wallet.walletKobo < fareKobo) {
-      throw new Error(
-        `Insufficient wallet balance (${money(wallet.walletKobo)}). Deposit at least ${money(fareKobo - wallet.walletKobo)} before ordering.`,
+    let updatedWallet:
+      | { walletKobo: number; transactions: import("./dispatch.server").WalletTransaction[] }
+      | undefined;
+    let walletMeta: Record<string, unknown> = {};
+
+    if (isWallet) {
+      const wallet = await getStudentWallet(uid);
+      walletMeta = wallet.appMetadata;
+      if (wallet.walletKobo < fareKobo) {
+        throw new Error(
+          `Insufficient wallet balance (${money(wallet.walletKobo)}). Deposit at least ${money(fareKobo - wallet.walletKobo)} before ordering.`,
+        );
+      }
+
+      // Deduct from student wallet before creating ride & pinging riders.
+      updatedWallet = await updateStudentWallet(
+        uid,
+        wallet.walletKobo - fareKobo,
+        {
+          id: randomUUID(),
+          type: "ride_payment",
+          amount_kobo: fareKobo,
+          label: `Ride: ${data.pickup} → ${data.destination}`,
+          created_at: new Date().toISOString(),
+        },
+        wallet.appMetadata,
+        wallet.transactions,
       );
     }
-
-    // Deduct from student wallet before creating ride & pinging riders.
-    const updatedWallet = await updateStudentWallet(
-      uid,
-      wallet.walletKobo - fareKobo,
-      {
-        id: randomUUID(),
-        type: "ride_payment",
-        amount_kobo: fareKobo,
-        label: `Ride: ${data.pickup} → ${data.destination}`,
-        created_at: new Date().toISOString(),
-      },
-      wallet.appMetadata,
-      wallet.transactions,
-    );
 
     const { data: ride, error: rideError } = await supabaseAdmin
       .from("rides")
@@ -226,54 +235,59 @@ export const requestStudentRide = createServerFn({ method: "POST" })
         distance_meters: metrics.distanceMeters,
         duration_seconds: metrics.durationSeconds,
         status: "REQUESTED",
-        payment_status: "PAID",
+        payment_status: isWallet ? "PAID" : "AWAITING_PAYMENT",
       })
       .select("*")
       .single();
 
     if (rideError || !ride) {
-      // Refund wallet if ride insert fails
-      await updateStudentWallet(
-        uid,
-        updatedWallet.walletKobo + fareKobo,
-        {
-          id: randomUUID(),
-          type: "ride_refund",
-          amount_kobo: fareKobo,
-          label: "Refund: ride request failed",
-          created_at: new Date().toISOString(),
-        },
-        wallet.appMetadata,
-        updatedWallet.transactions,
-      );
+      if (isWallet && updatedWallet) {
+        await updateStudentWallet(
+          uid,
+          updatedWallet.walletKobo + fareKobo,
+          {
+            id: randomUUID(),
+            type: "ride_refund",
+            amount_kobo: fareKobo,
+            label: "Refund: ride request failed",
+            created_at: new Date().toISOString(),
+          },
+          walletMeta,
+          updatedWallet.transactions,
+        );
+      }
       throw new Error(rideError?.message ?? "Unable to create ride request.");
     }
 
-    const { error: paymentError } = await supabaseAdmin.from("payments").insert({
-      ride_id: ride.id,
-      provider_reference: `wallet_${ride.id}`,
-      amount_kobo: fareKobo,
-      currency: "NGN",
-      status: "PAID",
-      confirmed_at: new Date().toISOString(),
-    });
+    if (isWallet) {
+      const { error: paymentError } = await supabaseAdmin.from("payments").insert({
+        ride_id: ride.id,
+        provider_reference: `wallet_${ride.id}`,
+        amount_kobo: fareKobo,
+        currency: "NGN",
+        status: "PAID",
+        confirmed_at: new Date().toISOString(),
+      });
 
-    if (paymentError) {
-      await supabaseAdmin.from("rides").delete().eq("id", ride.id);
-      await updateStudentWallet(
-        uid,
-        updatedWallet.walletKobo + fareKobo,
-        {
-          id: randomUUID(),
-          type: "ride_refund",
-          amount_kobo: fareKobo,
-          label: "Refund: payment record failed",
-          created_at: new Date().toISOString(),
-        },
-        wallet.appMetadata,
-        updatedWallet.transactions,
-      );
-      throw new Error("Unable to record ride payment. Please retry.");
+      if (paymentError) {
+        await supabaseAdmin.from("rides").delete().eq("id", ride.id);
+        if (updatedWallet) {
+          await updateStudentWallet(
+            uid,
+            updatedWallet.walletKobo + fareKobo,
+            {
+              id: randomUUID(),
+              type: "ride_refund",
+              amount_kobo: fareKobo,
+              label: "Refund: payment record failed",
+              created_at: new Date().toISOString(),
+            },
+            walletMeta,
+            updatedWallet.transactions,
+          );
+        }
+        throw new Error("Unable to record ride payment. Please retry.");
+      }
     }
 
     const pin = generateTripPin();
@@ -285,21 +299,23 @@ export const requestStudentRide = createServerFn({ method: "POST" })
     });
 
     if (pinError) {
-      await supabaseAdmin.from("payments").delete().eq("ride_id", ride.id);
+      if (isWallet) await supabaseAdmin.from("payments").delete().eq("ride_id", ride.id);
       await supabaseAdmin.from("rides").delete().eq("id", ride.id);
-      await updateStudentWallet(
-        uid,
-        updatedWallet.walletKobo + fareKobo,
-        {
-          id: randomUUID(),
-          type: "ride_refund",
-          amount_kobo: fareKobo,
-          label: "Refund: PIN setup failed",
-          created_at: new Date().toISOString(),
-        },
-        wallet.appMetadata,
-        updatedWallet.transactions,
-      );
+      if (isWallet && updatedWallet) {
+        await updateStudentWallet(
+          uid,
+          updatedWallet.walletKobo + fareKobo,
+          {
+            id: randomUUID(),
+            type: "ride_refund",
+            amount_kobo: fareKobo,
+            label: "Refund: PIN setup failed",
+            created_at: new Date().toISOString(),
+          },
+          walletMeta,
+          updatedWallet.transactions,
+        );
+      }
       throw new Error("Unable to initialize ride PIN. Please retry.");
     }
 
@@ -310,7 +326,7 @@ export const requestStudentRide = createServerFn({ method: "POST" })
       pin,
       offeredCount,
       fareKobo,
-      walletKobo: updatedWallet.walletKobo,
+      walletKobo: updatedWallet?.walletKobo,
     };
   });
 
@@ -331,9 +347,6 @@ export const repingStudentRide = createServerFn({ method: "POST" })
     if (error || !ride) throw new Error("Ride not found.");
     if (!["REQUESTED", "OFFERED"].includes(ride.status)) {
       throw new Error("Ride has already been assigned or closed.");
-    }
-    if (ride.payment_status !== "PAID") {
-      throw new Error("Ride must be paid before pinging riders.");
     }
 
     const offeredCount = await dispatchOffersForRide(ride, context.userId);
