@@ -41,7 +41,10 @@ interface StudentMapLibreGL {
   Marker: new (options?: { element?: HTMLElement; anchor?: string }) => StudentMapMarker;
 }
 
-const OPENFREEMAP_LIBERTY = "https://tiles.openfreemap.org/styles/liberty";
+const GEOAPIFY_KEY = import.meta.env["VITE_GEOAPIFY_API_KEY"];
+const DAY_MAP_STYLE = GEOAPIFY_KEY
+  ? `https://maps.geoapify.com/v1/styles/osm-bright/style.json?apiKey=${encodeURIComponent(GEOAPIFY_KEY)}`
+  : "https://tiles.openfreemap.org/styles/liberty";
 const SATELLITE_RASTER_STYLE: Record<string, unknown> = {
   version: 8,
   sources: {
@@ -255,7 +258,7 @@ export function StudentMap({
         if (cancelled || !element.current) return;
         const instance = new maplibregl.Map({
           container: element.current,
-          style: OPENFREEMAP_LIBERTY,
+          style: DAY_MAP_STYLE,
           center: [4.6056, 7.7614],
           zoom: 15.5,
         });
@@ -461,7 +464,7 @@ export function StudentMap({
     const next = mapStyle === "navigation" ? "satellite" : "navigation";
     mapStyleRef.current = next;
     setMapStyle(next);
-    map.current.setStyle(next === "satellite" ? SATELLITE_RASTER_STYLE : OPENFREEMAP_LIBERTY);
+    map.current.setStyle(next === "satellite" ? SATELLITE_RASTER_STYLE : DAY_MAP_STYLE);
   }
 
   return (

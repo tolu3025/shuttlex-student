@@ -656,3 +656,36 @@ export const confirmCashPayment = createServerFn({ method: "POST" })
 
     return { confirmed: true, status: ride.status };
   });
+
+export const searchStudentPlaces = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .inputValidator((v: unknown) => z.object({ query: z.string().trim().min(2).max(120) }).parse(v))
+  .handler(async ({ data }) => {
+    const key = process.env["GEOAPIFY_API_KEY"] || process.env["VITE_GEOAPIFY_API_KEY"];
+    if (!key) return { results: [] as Array<{ label: string; latitude: number; longitude: number }> };
+
+    const url = `https://api.geoapify.com/v1/geocode/autocomplete?text=${encodeURIComponent(data.query)}&filter=countrycode:ng&bias=proximity:4.6056,7.7614&limit=5&apiKey=${encodeURIComponent(key)}`;
+    const res = await fetch(url);
+    if (!res.ok) {
+      return { results: [] as Array<{ label: string; latitude: number; longitude: number }> };
+    }
+    const json = (await res.json()) as {
+      features?: Array<{
+        properties?: { formatted?: string; name?: string; lat?: number; lon?: number };
+      }>;
+    };
+    const results = (json.features ?? [])
+      .map((f) => {
+        const p = f.properties;
+        if (!p || typeof p.lat !== "number" || typeof p.lon !== "number") return null;
+        return {
+          label: p.name || p.formatted || "Selected place",
+          subtitle: p.formatted || "",
+          latitude: p.lat,
+          longitude: p.lon,
+        };
+      })
+      .filter((x): x is { label: string; subtitle: string; latitude: number; longitude: number } => Boolean(x));
+
+    return { results };
+  });

@@ -44,6 +44,7 @@ import {
   payPendingRide,
   repingStudentRide,
   requestStudentRide,
+  searchStudentPlaces,
   verifyFlutterwaveDeposit,
 } from "@/lib/student/student.functions";
 import { StudentAuth } from "./auth";
@@ -84,6 +85,11 @@ export function StudentHome() {
       : null;
   });
   const [pickingMode, setPickingMode] = useState<"pickup" | "destination" | null>(null);
+  const [searchField, setSearchField] = useState<"pickup" | "destination" | null>(null);
+  const [placeQuery, setPlaceQuery] = useState("");
+  const [placeResults, setPlaceResults] = useState<
+    Array<{ label: string; subtitle?: string; latitude: number; longitude: number }>
+  >([]);
 
   const [studentName, setStudentName] = useState("");
   const [studentPhone, setStudentPhone] = useState("");
@@ -103,6 +109,7 @@ export function StudentHome() {
   const cancelRide = useServerFn(cancelStudentRide);
   const payPending = useServerFn(payPendingRide);
   const confirmCash = useServerFn(confirmCashPayment);
+  const searchPlaces = useServerFn(searchStudentPlaces);
 
   function applyUserMetadata(u: User | null) {
     if (!u) return;
@@ -303,6 +310,20 @@ export function StudentHome() {
       setDestination({ label: coordLabel, ...coords });
     }
     setPickingMode(null);
+  }
+
+  async function handlePlaceSearch(value: string) {
+    setPlaceQuery(value);
+    if (value.trim().length < 2) {
+      setPlaceResults([]);
+      return;
+    }
+    try {
+      const res = await searchPlaces({ data: { query: value } });
+      setPlaceResults(res.results);
+    } catch {
+      setPlaceResults([]);
+    }
   }
 
   async function handleDeposit(useFlutterwave = false) {
@@ -846,14 +867,28 @@ export function StudentHome() {
               <div>
                 <div className="mb-1 flex items-center justify-between text-[11px] text-slate-500">
                   <span className="font-semibold">Dropoff location</span>
-                  <button
-                    type="button"
-                    className="font-semibold text-slate-600 hover:underline"
-                    onClick={() => setPickingMode("destination")}
-                    disabled={!!activeRide}
-                  >
-                    Tap map
-                  </button>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      className="font-semibold text-primary hover:underline"
+                      onClick={() => {
+                        setSearchField((f) => (f === "destination" ? null : "destination"));
+                        setPlaceQuery("");
+                        setPlaceResults([]);
+                      }}
+                      disabled={!!activeRide}
+                    >
+                      Search
+                    </button>
+                    <button
+                      type="button"
+                      className="font-semibold text-slate-600 hover:underline"
+                      onClick={() => setPickingMode("destination")}
+                      disabled={!!activeRide}
+                    >
+                      Tap map
+                    </button>
+                  </div>
                 </div>
                 <div className="relative flex items-center rounded-lg bg-slate-100 px-3">
                   <span className="h-2.5 w-2.5 shrink-0 rounded-[2px] bg-slate-900" />
@@ -887,6 +922,58 @@ export function StudentHome() {
                   </select>
                 </div>
               </div>
+
+              {searchField && user && !activeRide && (
+                <div className="rounded-xl border border-slate-200 bg-slate-50 p-2.5">
+                  <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold text-slate-600">
+                    <span>Search {searchField === "pickup" ? "pickup" : "dropoff"} address</span>
+                    <button
+                      type="button"
+                      className="text-slate-400 hover:text-slate-700"
+                      onClick={() => {
+                        setSearchField(null);
+                        setPlaceResults([]);
+                      }}
+                    >
+                      Close
+                    </button>
+                  </div>
+                  <Input
+                    placeholder="Type street, hostel, or landmark..."
+                    value={placeQuery}
+                    onChange={(e) => void handlePlaceSearch(e.target.value)}
+                    className="h-8 bg-white text-xs"
+                  />
+                  {placeResults.length > 0 && (
+                    <div className="mt-1.5 max-h-40 space-y-1 overflow-y-auto">
+                      {placeResults.map((item, idx) => (
+                        <button
+                          key={`${item.latitude}-${item.longitude}-${idx}`}
+                          type="button"
+                          className="w-full rounded-lg bg-white px-2.5 py-1.5 text-left text-xs hover:bg-slate-100"
+                          onClick={() => {
+                            const sel = {
+                              label: item.label,
+                              latitude: item.latitude,
+                              longitude: item.longitude,
+                            };
+                            if (searchField === "pickup") setPickup(sel);
+                            else setDestination(sel);
+                            setSearchField(null);
+                            setPlaceResults([]);
+                            setPlaceQuery("");
+                          }}
+                        >
+                          <p className="truncate font-semibold text-slate-900">{item.label}</p>
+                          {item.subtitle && (
+                            <p className="truncate text-[10px] text-slate-500">{item.subtitle}</p>
+                          )}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="flex items-center gap-2 rounded-lg bg-slate-100 px-3 py-2 text-xs font-medium text-slate-700">
                 <Clock size={14} className="text-slate-900" />

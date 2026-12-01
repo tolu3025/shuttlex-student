@@ -70,7 +70,49 @@ export async function computeRouteMetrics(
         }
       }
     } catch {
-      // Fall back to Haversine estimate when Maps connector is unavailable.
+      // Fall back to Geoapify / Mapbox / OSRM when Google Routes is unavailable.
+    }
+  }
+
+  const geoapifyKey =
+    process.env["GEOAPIFY_API_KEY"] || process.env["VITE_GEOAPIFY_API_KEY"];
+  if (geoapifyKey) {
+    try {
+      const geoUrl = `https://api.geoapify.com/v1/routing?waypoints=${pickupLat},${pickupLng}|${destinationLat},${destinationLng}&mode=motorcycle&apiKey=${encodeURIComponent(geoapifyKey)}`;
+      const geoRes = await fetch(geoUrl);
+      if (geoRes.ok) {
+        const geoJson = (await geoRes.json()) as {
+          features?: Array<{
+            properties?: { distance?: number; time?: number };
+            geometry?: {
+              type?: string;
+              coordinates?: Array<[number, number]> | Array<Array<[number, number]>>;
+            };
+          }>;
+        };
+        const feat = geoJson.features?.[0];
+        const props = feat?.properties;
+        const geom = feat?.geometry;
+        if (feat && props && geom?.coordinates) {
+          const rawCoords =
+            geom.type === "MultiLineString"
+              ? (geom.coordinates as Array<Array<[number, number]>>).flat()
+              : (geom.coordinates as Array<[number, number]>);
+          if (rawCoords.length >= 2) {
+            const { encode } = await import("@googlemaps/polyline-codec");
+            const latLngs: Array<[number, number]> = rawCoords.map(([lng, lat]) => [lat, lng]);
+            return {
+              distanceMeters: Math.round(
+                props.distance ?? haversineMeters(pickupLat, pickupLng, destinationLat, destinationLng),
+              ),
+              durationSeconds: Math.max(60, Math.round(props.time ?? 60)),
+              encodedPolyline: encode(latLngs),
+            };
+          }
+        }
+      }
+    } catch {
+      // Fall back to Mapbox / OSRM when Geoapify is unavailable.
     }
   }
 
