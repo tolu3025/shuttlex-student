@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Minus, Navigation, Plus } from "lucide-react";
+import { Layers, Minus, Navigation, Plus } from "lucide-react";
 
 interface StudentMapboxMarker {
   setLngLat(lngLat: [number, number]): StudentMapboxMarker;
@@ -10,6 +10,7 @@ interface StudentMapboxMap {
   setCenter(center: [number, number]): void;
   setZoom(zoom: number): void;
   getZoom(): number;
+  setStyle(style: string): void;
   flyTo(options: { center: [number, number]; zoom?: number }): void;
   fitBounds(
     bounds: [[number, number], [number, number]],
@@ -173,6 +174,8 @@ export function StudentMap({
   const riderMarker = useRef<StudentMapboxMarker | null>(null);
   const onMapPickRef = useRef(onMapPick);
   const [ready, setReady] = useState(false);
+  const [styleRevision, setStyleRevision] = useState(0);
+  const [mapStyle, setMapStyle] = useState<"navigation" | "satellite">("navigation");
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -186,15 +189,18 @@ export function StudentMap({
         if (cancelled || !element.current) return;
         const instance = new mapboxgl.Map({
           container: element.current,
-          style: "mapbox://styles/mapbox/streets-v12",
+          style: "mapbox://styles/mapbox/navigation-day-v1",
           center: [4.6056, 7.7614],
-          zoom: 14.5,
+          zoom: 15.5,
         });
         instance.on("load", () => {
           if (!cancelled) {
             map.current = instance;
             setReady(true);
           }
+        });
+        instance.on("style.load", () => {
+          if (!cancelled) setStyleRevision((r) => r + 1);
         });
         instance.on("click", (e) => {
           if (e.lngLat && onMapPickRef.current) {
@@ -252,10 +258,13 @@ export function StudentMap({
           [minLng, minLat],
           [maxLng, maxLat],
         ],
-        { padding: 70, maxZoom: 15.5 },
+        { padding: 70, maxZoom: pickupLabel === "My current location" ? 16.5 : 15.5 },
       );
     } else if (pickup) {
-      map.current.flyTo({ center: [pickup.longitude, pickup.latitude], zoom: 15 });
+      map.current.flyTo({
+        center: [pickup.longitude, pickup.latitude],
+        zoom: pickupLabel === "My current location" ? 16.5 : 15.5,
+      });
     }
   }, [
     ready,
@@ -329,6 +338,7 @@ export function StudentMap({
     };
   }, [
     ready,
+    styleRevision,
     encodedPolyline,
     pickup?.latitude,
     pickup?.longitude,
@@ -368,9 +378,29 @@ export function StudentMap({
     );
   }
 
+  function toggleMapStyle() {
+    if (!map.current) return;
+    const next = mapStyle === "navigation" ? "satellite" : "navigation";
+    setMapStyle(next);
+    map.current.setStyle(
+      next === "satellite"
+        ? "mapbox://styles/mapbox/satellite-streets-v12"
+        : "mapbox://styles/mapbox/navigation-day-v1",
+    );
+  }
+
   return (
     <div className="relative h-full w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
       <div ref={element} className="h-full w-full" aria-label="Campus ride map" />
+      <button
+        type="button"
+        aria-label={mapStyle === "satellite" ? "Switch to streets view" : "Switch to satellite view"}
+        className="absolute bottom-7 left-3 z-10 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 shadow-md hover:bg-slate-100"
+        onClick={toggleMapStyle}
+      >
+        <Layers size={14} />
+        {mapStyle === "satellite" ? "Streets" : "Satellite"}
+      </button>
       <div className="absolute right-3 bottom-7 z-10 flex flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-md">
         <button
           type="button"

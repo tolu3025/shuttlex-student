@@ -353,8 +353,16 @@ export async function dispatchOffersForRide(
   return eligibleSessions.length;
 }
 
+function getFlwSecretKey(): string {
+  return (
+    process.env["FLW_SECRET_KEY"]?.trim() ||
+    process.env["FLUTTERWAVE_SECRET_KEY"]?.trim() ||
+    ""
+  );
+}
+
 export function hasFlutterwaveConfig(): boolean {
-  return Boolean(process.env["FLW_SECRET_KEY"]);
+  return Boolean(getFlwSecretKey());
 }
 
 export async function initiateFlutterwavePayment(params: {
@@ -365,9 +373,9 @@ export async function initiateFlutterwavePayment(params: {
   phone?: string;
   name?: string;
 }): Promise<{ link: string; txRef: string }> {
-  const secretKey = process.env["FLW_SECRET_KEY"];
+  const secretKey = getFlwSecretKey();
   if (!secretKey) {
-    throw new Error("Flutterwave secret key (FLW_SECRET_KEY) is not configured.");
+    throw new Error("Flutterwave secret key (FLW_SECRET_KEY / FLUTTERWAVE_SECRET_KEY) is not configured.");
   }
 
   const response = await fetch("https://api.flutterwave.com/v3/payments", {
@@ -410,9 +418,9 @@ export async function verifyFlutterwaveTransaction(transactionId: string): Promi
   amountNaira: number;
   txRef: string;
 }> {
-  const secretKey = process.env["FLW_SECRET_KEY"];
+  const secretKey = getFlwSecretKey();
   if (!secretKey) {
-    throw new Error("Flutterwave secret key (FLW_SECRET_KEY) is not configured.");
+    throw new Error("Flutterwave secret key (FLW_SECRET_KEY / FLUTTERWAVE_SECRET_KEY) is not configured.");
   }
 
   const response = await fetch(
