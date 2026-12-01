@@ -1260,31 +1260,25 @@ export function StudentHome() {
               </p>
             )}
             <div className="space-y-2">
-              {flutterwaveConfigured && (
+              {flutterwaveConfigured ? (
                 <Button
                   className="w-full bg-slate-900 text-white hover:bg-slate-800"
                   disabled={busy}
                   onClick={() => void handleDeposit(true)}
                 >
                   {busy ? <LoaderCircle className="animate-spin" size={16} /> : <Wallet size={16} />}
-                  Pay ₦{Number(depositAmount || 0).toLocaleString()} with Flutterwave (Test)
+                  Pay ₦{Number(depositAmount || 0).toLocaleString()} with Flutterwave
+                </Button>
+              ) : (
+                <Button
+                  className="w-full bg-slate-900 text-white hover:bg-slate-800"
+                  disabled={busy}
+                  onClick={() => void handleDeposit(false)}
+                >
+                  {busy ? <LoaderCircle className="animate-spin" size={16} /> : <Wallet size={16} />}
+                  Deposit ₦{Number(depositAmount || 0).toLocaleString()}
                 </Button>
               )}
-              <Button
-                variant={flutterwaveConfigured ? "outline" : "default"}
-                className={
-                  flutterwaveConfigured
-                    ? "w-full"
-                    : "w-full bg-slate-900 text-white hover:bg-slate-800"
-                }
-                disabled={busy}
-                onClick={() => void handleDeposit(false)}
-              >
-                {busy ? <LoaderCircle className="animate-spin" size={16} /> : <Wallet size={16} />}
-                {flutterwaveConfigured
-                  ? `Instant Test Deposit ₦${Number(depositAmount || 0).toLocaleString()}`
-                  : `Deposit ₦${Number(depositAmount || 0).toLocaleString()} (Test Mode)`}
-              </Button>
             </div>
           </div>
         </div>

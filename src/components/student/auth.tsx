@@ -197,14 +197,16 @@ export function StudentAuth({ onDone }: { onDone: () => void }) {
             <>
               <Input
                 type="text"
-                placeholder="Full name"
+                required
+                placeholder="Full name *"
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
                 autoComplete="name"
               />
               <Input
                 type="tel"
-                placeholder="Phone number (e.g. 08012345678)"
+                required
+                placeholder="Phone number * (e.g. 08012345678)"
                 value={phone}
                 onChange={(e) => setPhone(e.target.value)}
                 autoComplete="tel"
@@ -213,14 +215,17 @@ export function StudentAuth({ onDone }: { onDone: () => void }) {
           )}
           <Input
             type="email"
-            placeholder="Email address"
+            required
+            placeholder="Email address *"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             autoComplete="email"
           />
           <Input
             type="password"
-            placeholder="Password (min 6 chars)"
+            required
+            minLength={6}
+            placeholder="Password * (min 6 chars)"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             autoComplete={signup ? "new-password" : "current-password"}
