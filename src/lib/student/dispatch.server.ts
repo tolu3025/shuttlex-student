@@ -74,6 +74,34 @@ export async function computeRouteMetrics(
     }
   }
 
+  const mapboxToken =
+    process.env["MAPBOX_ACCESS_TOKEN"] || process.env["VITE_MAPBOX_ACCESS_TOKEN"];
+  if (mapboxToken) {
+    try {
+      const url = `https://api.mapbox.com/directions/v5/mapbox/driving/${pickupLng},${pickupLat};${destinationLng},${destinationLat}?geometries=polyline&overview=full&access_token=${encodeURIComponent(mapboxToken)}`;
+      const response = await fetch(url);
+      if (response.ok) {
+        const json = (await response.json()) as {
+          routes?: Array<{
+            distance?: number;
+            duration?: number;
+            geometry?: string;
+          }>;
+        };
+        const route = json.routes?.[0];
+        if (route?.geometry && typeof route.distance === "number" && typeof route.duration === "number") {
+          return {
+            distanceMeters: Math.round(route.distance),
+            durationSeconds: Math.max(60, Math.round(route.duration)),
+            encodedPolyline: route.geometry,
+          };
+        }
+      }
+    } catch {
+      // Fall back to Haversine estimate when Mapbox Directions is unavailable.
+    }
+  }
+
   const distanceMeters = haversineMeters(pickupLat, pickupLng, destinationLat, destinationLng);
   return {
     distanceMeters,

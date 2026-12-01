@@ -228,26 +228,33 @@ export function StudentHome() {
     }
   }, [activeRide?.id]);
 
+  const routeFrom = activeRide
+    ? { latitude: activeRide.pickup_lat, longitude: activeRide.pickup_lng }
+    : pickup;
+  const routeTo = activeRide
+    ? { latitude: activeRide.destination_lat, longitude: activeRide.destination_lng }
+    : destination;
+
   const routeQuery = useQuery({
     queryKey: [
       "student-route",
-      pickup?.latitude,
-      pickup?.longitude,
-      destination?.latitude,
-      destination?.longitude,
+      routeFrom?.latitude,
+      routeFrom?.longitude,
+      routeTo?.latitude,
+      routeTo?.longitude,
     ],
     queryFn: () => {
-      if (!pickup || !destination) throw new Error("Select pickup and destination");
+      if (!routeFrom || !routeTo) throw new Error("Select pickup and destination");
       return estimateRoute({
         data: {
-          pickupLat: pickup.latitude,
-          pickupLng: pickup.longitude,
-          destinationLat: destination.latitude,
-          destinationLng: destination.longitude,
+          pickupLat: routeFrom.latitude,
+          pickupLng: routeFrom.longitude,
+          destinationLat: routeTo.latitude,
+          destinationLng: routeTo.longitude,
         },
       });
     },
-    enabled: !!user && !!pickup && !!destination && !activeRide,
+    enabled: !!user && !!routeFrom && !!routeTo,
     staleTime: 30000,
     retry: false,
   });

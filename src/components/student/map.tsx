@@ -344,14 +344,14 @@ export function StudentMap({
       }
     };
 
-    if (!pickup || !destination) {
+    if (!pickup || !destination || !encodedPolyline) {
       clearRoute();
       return;
     }
 
     let cancelled = false;
     const drawCoordinates = (coordinates: number[][]) => {
-      if (cancelled || !map.current) return;
+      if (cancelled || !map.current || coordinates.length < 2) return;
       const geojson = {
         type: "Feature",
         geometry: { type: "LineString", coordinates },
@@ -386,19 +386,12 @@ export function StudentMap({
       }
     };
 
-    if (encodedPolyline) {
-      void import("@googlemaps/polyline-codec").then((mod) => {
-        const decodeFn = mod.decode ?? mod.default?.decode;
-        if (!decodeFn) return;
-        const coords = decodeFn(encodedPolyline).map(([lat, lng]) => [lng ?? 0, lat ?? 0]);
-        drawCoordinates(coords);
-      });
-    } else {
-      drawCoordinates([
-        [pickup.longitude, pickup.latitude],
-        [destination.longitude, destination.latitude],
-      ]);
-    }
+    void import("@googlemaps/polyline-codec").then((mod) => {
+      const decodeFn = mod.decode ?? mod.default?.decode;
+      if (!decodeFn) return;
+      const coords = decodeFn(encodedPolyline).map(([lat, lng]) => [lng ?? 0, lat ?? 0]);
+      drawCoordinates(coords);
+    });
 
     return () => {
       cancelled = true;
