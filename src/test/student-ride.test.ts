@@ -13,10 +13,10 @@ import {
 import { hashTripPin } from "@/lib/student/dispatch.server";
 
 describe("ShuttleX Student standalone app", () => {
-  it("matches a route for / instead of falling back to not found", () => {
+  it("matches routes for / and /payment-success instead of falling back to not found", () => {
     const router = createRouter({ routeTree, context: { queryClient: new QueryClient() } });
-    const matches = router.matchRoutes("/");
-    expect(matches.at(-1)?.routeId).not.toBe(rootRouteId);
+    expect(router.matchRoutes("/").at(-1)?.routeId).not.toBe(rootRouteId);
+    expect(router.matchRoutes("/payment-success").at(-1)?.routeId).not.toBe(rootRouteId);
   });
 
   it("calculates campus bike fares with a ₦200 minimum rounded to ₦50", () => {

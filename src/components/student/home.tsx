@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import type { User } from "@supabase/supabase-js";
@@ -59,6 +60,7 @@ function pinStorageKey(rideId: string) {
 }
 
 export function StudentHome() {
+  const navigate = useNavigate();
   const queryClient = useQueryClient();
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
@@ -317,7 +319,7 @@ export function StudentHome() {
         const res = await startFlwDeposit({
           data: {
             amountNaira: parsed,
-            redirectUrl: `${window.location.origin}${window.location.pathname}`,
+            redirectUrl: `${window.location.origin}/payment-success?amount_kobo=${Math.round(parsed * 100)}`,
           },
         });
         window.location.href = res.link;
@@ -335,14 +337,16 @@ export function StudentHome() {
     }
   }
 
-  async function handleConfirmCash(rideId: string) {
+  async function handleConfirmCash(rideId: string, fareKobo?: number) {
     setError("");
     setInfo("");
     setBusy(true);
     try {
       await confirmCash({ data: { rideId } });
-      setInfo("Cash payment confirmed! Rider has been credited.");
       await refresh();
+      const qs = new URLSearchParams({ kind: "cash" });
+      if (fareKobo !== undefined) qs.set("amount_kobo", String(fareKobo));
+      void navigate({ to: `/payment-success?${qs.toString()}` as "/" });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Unable to confirm cash payment.");
     } finally {
@@ -442,8 +446,9 @@ export function StudentHome() {
     setBusy(true);
     try {
       await payPending({ data: { rideId } });
-      setInfo("Payment confirmed and rider credited!");
       await refresh();
+      const qs = new URLSearchParams({ kind: "ride", amount_kobo: String(fareKobo) });
+      void navigate({ to: `/payment-success?${qs.toString()}` as "/" });
     } catch (e) {
       setError(e instanceof Error ? e.message : "Unable to process pending payment.");
     } finally {
@@ -1041,7 +1046,7 @@ export function StudentHome() {
                           size="sm"
                           className="w-full bg-white text-slate-900"
                           disabled={busy}
-                          onClick={() => void handleConfirmCash(activeRide.id)}
+                          onClick={() => void handleConfirmCash(activeRide.id, activeRide.fare_kobo)}
                         >
                           <Banknote size={14} />
                           Confirm Cash Paid · {money(activeRide.fare_kobo)}
@@ -1066,7 +1071,7 @@ export function StudentHome() {
                             className="flex-1 bg-white text-slate-900"
                             size="sm"
                             disabled={busy}
-                            onClick={() => void handleConfirmCash(activeRide.id)}
+                            onClick={() => void handleConfirmCash(activeRide.id, activeRide.fare_kobo)}
                           >
                             <Banknote size={14} />
                             Confirm Cash Paid
