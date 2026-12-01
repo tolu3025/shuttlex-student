@@ -6,11 +6,17 @@ interface StudentMapboxMarker {
   addTo(map: StudentMapboxMap): StudentMapboxMarker;
   remove(): void;
 }
+interface StudentMapboxLayer {
+  id: string;
+  type: string;
+}
 interface StudentMapboxMap {
   setCenter(center: [number, number]): void;
   setZoom(zoom: number): void;
   getZoom(): number;
   setStyle(style: string): void;
+  getStyle(): { layers?: StudentMapboxLayer[] } | undefined;
+  setPaintProperty(layerId: string, name: string, value: unknown): void;
   flyTo(options: { center: [number, number]; zoom?: number }): void;
   fitBounds(
     bounds: [[number, number], [number, number]],
@@ -76,6 +82,47 @@ function loadMapbox(): Promise<StudentMapboxGL> {
     document.head.appendChild(script);
   });
   return loading;
+}
+
+function applyUberDayTheme(map: StudentMapboxMap) {
+  const layers = map.getStyle()?.layers ?? [];
+  for (const layer of layers) {
+    const id = layer.id.toLowerCase();
+    try {
+      if (layer.type === "background") {
+        map.setPaintProperty(layer.id, "background-color", "#dde2e3");
+      } else if (layer.type === "fill" && id.includes("water")) {
+        map.setPaintProperty(layer.id, "fill-color", "#a6cbe3");
+      } else if (
+        layer.type === "fill" &&
+        (id.includes("park") || id.includes("green") || id.includes("landuse"))
+      ) {
+        map.setPaintProperty(layer.id, "fill-color", "#b0ddba");
+      } else if (
+        layer.type === "line" &&
+        !id.includes("case") &&
+        (id.includes("motorway") || id.includes("trunk") || id.includes("primary"))
+      ) {
+        map.setPaintProperty(layer.id, "line-color", "#a6b5dd");
+      } else if (
+        layer.type === "line" &&
+        !id.includes("case") &&
+        (id.includes("street") ||
+          id.includes("secondary") ||
+          id.includes("tertiary") ||
+          id.includes("minor") ||
+          id.includes("service"))
+      ) {
+        map.setPaintProperty(layer.id, "line-color", "#f8fbfc");
+      } else if (layer.type === "symbol" && (id.includes("road") || id.includes("label"))) {
+        map.setPaintProperty(layer.id, "text-color", "#64686b");
+        map.setPaintProperty(layer.id, "text-halo-color", "#ffffff");
+        map.setPaintProperty(layer.id, "text-halo-width", 1.2);
+      }
+    } catch {
+      // Ignore layers whose paint properties don't accept static overrides
+    }
+  }
 }
 
 function createUberPinWithPill(kind: "pickup" | "destination", text: string) {
@@ -175,6 +222,7 @@ export function StudentMap({
   const onMapPickRef = useRef(onMapPick);
   const [ready, setReady] = useState(false);
   const [styleRevision, setStyleRevision] = useState(0);
+  const mapStyleRef = useRef<"navigation" | "satellite">("navigation");
   const [mapStyle, setMapStyle] = useState<"navigation" | "satellite">("navigation");
   const [error, setError] = useState("");
 
@@ -195,12 +243,18 @@ export function StudentMap({
         });
         instance.on("load", () => {
           if (!cancelled) {
+            applyUberDayTheme(instance);
             map.current = instance;
             setReady(true);
           }
         });
         instance.on("style.load", () => {
-          if (!cancelled) setStyleRevision((r) => r + 1);
+          if (!cancelled) {
+            if (mapStyleRef.current === "navigation") {
+              applyUberDayTheme(instance);
+            }
+            setStyleRevision((r) => r + 1);
+          }
         });
         instance.on("click", (e) => {
           if (e.lngLat && onMapPickRef.current) {
@@ -283,6 +337,7 @@ export function StudentMap({
     const clearRoute = () => {
       try {
         currentMap.removeLayer("uber-route-line");
+        currentMap.removeLayer("uber-route-casing");
         currentMap.removeSource("uber-route");
       } catch {
         // Layer not yet added
@@ -307,13 +362,25 @@ export function StudentMap({
       } else {
         map.current.addSource("uber-route", { type: "geojson", data: geojson });
         map.current.addLayer({
+          id: "uber-route-casing",
+          type: "line",
+          source: "uber-route",
+          layout: { "line-join": "round", "line-cap": "round" },
+          paint: {
+            "line-color": "#ffffff",
+            "line-width": 8,
+            "line-opacity": 0.9,
+          },
+        });
+        map.current.addLayer({
           id: "uber-route-line",
           type: "line",
           source: "uber-route",
+          layout: { "line-join": "round", "line-cap": "round" },
           paint: {
-            "line-color": "#0f172a",
-            "line-width": 4,
-            "line-opacity": 0.92,
+            "line-color": "#000000",
+            "line-width": 5,
+            "line-opacity": 1,
           },
         });
       }
@@ -381,6 +448,7 @@ export function StudentMap({
   function toggleMapStyle() {
     if (!map.current) return;
     const next = mapStyle === "navigation" ? "satellite" : "navigation";
+    mapStyleRef.current = next;
     setMapStyle(next);
     map.current.setStyle(
       next === "satellite"
