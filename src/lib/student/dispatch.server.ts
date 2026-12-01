@@ -98,8 +98,35 @@ export async function computeRouteMetrics(
         }
       }
     } catch {
-      // Fall back to Haversine estimate when Mapbox Directions is unavailable.
+      // Fall back to OSRM / Haversine when Mapbox Directions is unavailable.
     }
+  }
+
+  // Free OpenStreetMap-based OSRM fallback so road-following routes work without paid keys.
+  try {
+    const osrmUrl = `https://router.project-osrm.org/route/v1/driving/${pickupLng},${pickupLat};${destinationLng},${destinationLat}?overview=full&geometries=polyline`;
+    const osrmRes = await fetch(osrmUrl);
+    if (osrmRes.ok) {
+      const osrmJson = (await osrmRes.json()) as {
+        code?: string;
+        routes?: Array<{ distance?: number; duration?: number; geometry?: string }>;
+      };
+      const osrmRoute = osrmJson.routes?.[0];
+      if (
+        osrmJson.code === "Ok" &&
+        osrmRoute?.geometry &&
+        typeof osrmRoute.distance === "number" &&
+        typeof osrmRoute.duration === "number"
+      ) {
+        return {
+          distanceMeters: Math.round(osrmRoute.distance),
+          durationSeconds: Math.max(60, Math.round(osrmRoute.duration)),
+          encodedPolyline: osrmRoute.geometry,
+        };
+      }
+    }
+  } catch {
+    // Fall back to Haversine estimate when OSRM is unavailable.
   }
 
   const distanceMeters = haversineMeters(pickupLat, pickupLng, destinationLat, destinationLng);

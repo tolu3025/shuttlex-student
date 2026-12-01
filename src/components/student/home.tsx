@@ -893,6 +893,39 @@ export function StudentHome() {
                 Pickup now
               </div>
 
+              {!activeRide && (
+                <div className="pt-1">
+                  <p className="mb-1.5 text-[11px] font-semibold text-slate-500">
+                    Popular campus dropoffs
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {CAMPUS_LANDMARKS.slice(0, 5).map((lm) => {
+                      const active = destination?.label === lm.name;
+                      return (
+                        <button
+                          key={lm.id}
+                          type="button"
+                          onClick={() =>
+                            setDestination({
+                              label: lm.name,
+                              latitude: lm.latitude,
+                              longitude: lm.longitude,
+                            })
+                          }
+                          className={`rounded-full border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
+                            active
+                              ? "border-slate-900 bg-slate-900 text-white"
+                              : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                          }`}
+                        >
+                          {lm.name.replace("UNIOSUN ", "").replace(" Building", "")}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               {user && !activeRide && (
                 <div className="grid grid-cols-1 gap-2 pt-1">
                   <Input
@@ -1215,6 +1248,7 @@ export function StudentHome() {
               riderLocation={riderLocation}
               encodedPolyline={routeQuery.data?.encodedPolyline ?? null}
               onMapPick={pickingMode ? handleMapPick : undefined}
+              onRecenterGps={activeRide ? undefined : useCurrentGpsForPickup}
             />
           </section>
         </main>

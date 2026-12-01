@@ -1,21 +1,21 @@
 import { useEffect, useRef, useState } from "react";
-import { Layers, Minus, Navigation, Plus } from "lucide-react";
+import { Layers, LocateFixed, Minus, Navigation, Plus } from "lucide-react";
 
-interface StudentMapboxMarker {
-  setLngLat(lngLat: [number, number]): StudentMapboxMarker;
-  addTo(map: StudentMapboxMap): StudentMapboxMarker;
-  remove(): void;
-}
-interface StudentMapboxLayer {
+interface StudentMapLayer {
   id: string;
   type: string;
 }
-interface StudentMapboxMap {
+interface StudentMapMarker {
+  setLngLat(lngLat: [number, number]): StudentMapMarker;
+  addTo(map: StudentMapInstance): StudentMapMarker;
+  remove(): void;
+}
+interface StudentMapInstance {
   setCenter(center: [number, number]): void;
   setZoom(zoom: number): void;
   getZoom(): number;
-  setStyle(style: string): void;
-  getStyle(): { layers?: StudentMapboxLayer[] } | undefined;
+  setStyle(style: string | Record<string, unknown>): void;
+  getStyle(): { layers?: StudentMapLayer[] } | undefined;
   setPaintProperty(layerId: string, name: string, value: unknown): void;
   flyTo(options: { center: [number, number]; zoom?: number }): void;
   fitBounds(
@@ -30,61 +30,77 @@ interface StudentMapboxMap {
   on(event: string, cb: (e: { lngLat?: { lng: number; lat: number } }) => void): void;
   remove(): void;
 }
-interface StudentMapboxGL {
-  accessToken: string;
+interface StudentMapLibreGL {
   Map: new (options: {
     container: HTMLElement;
-    style: string;
+    style: string | Record<string, unknown>;
     center: [number, number];
     zoom: number;
     attributionControl?: boolean;
-  }) => StudentMapboxMap;
-  Marker: new (options?: { element?: HTMLElement; anchor?: string }) => StudentMapboxMarker;
+  }) => StudentMapInstance;
+  Marker: new (options?: { element?: HTMLElement; anchor?: string }) => StudentMapMarker;
 }
 
-function getWindowMapbox(): StudentMapboxGL | undefined {
-  return (window as unknown as { mapboxgl?: StudentMapboxGL }).mapboxgl;
+const OPENFREEMAP_LIBERTY = "https://tiles.openfreemap.org/styles/liberty";
+const SATELLITE_RASTER_STYLE: Record<string, unknown> = {
+  version: 8,
+  sources: {
+    "esri-satellite": {
+      type: "raster",
+      tiles: [
+        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+      ],
+      tileSize: 256,
+      attribution: "Tiles © Esri",
+    },
+  },
+  layers: [
+    {
+      id: "esri-satellite-layer",
+      type: "raster",
+      source: "esri-satellite",
+      minzoom: 0,
+      maxzoom: 19,
+    },
+  ],
+};
+
+function getWindowMapLibre(): StudentMapLibreGL | undefined {
+  return (window as unknown as { maplibregl?: StudentMapLibreGL }).maplibregl;
 }
 
-let loading: Promise<StudentMapboxGL> | null = null;
-function loadMapbox(): Promise<StudentMapboxGL> {
+let loading: Promise<StudentMapLibreGL> | null = null;
+function loadMapLibre(): Promise<StudentMapLibreGL> {
   if (loading) return loading;
-  loading = new Promise<StudentMapboxGL>((resolve, reject) => {
-    const token = import.meta.env["VITE_MAPBOX_ACCESS_TOKEN"];
-    if (!token) {
-      reject(new Error("Mapbox not configured"));
-      return;
-    }
-    const existing = getWindowMapbox();
+  loading = new Promise<StudentMapLibreGL>((resolve, reject) => {
+    const existing = getWindowMapLibre();
     if (existing) {
-      existing.accessToken = token;
       resolve(existing);
       return;
     }
     const css = document.createElement("link");
     css.rel = "stylesheet";
-    css.href = "https://api.mapbox.com/mapbox-gl-js/v3.9.4/mapbox-gl.css";
+    css.href = "https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css";
     document.head.appendChild(css);
 
     const script = document.createElement("script");
-    script.src = "https://api.mapbox.com/mapbox-gl-js/v3.9.4/mapbox-gl.js";
+    script.src = "https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js";
     script.async = true;
     script.onload = () => {
-      const loaded = getWindowMapbox();
+      const loaded = getWindowMapLibre();
       if (!loaded) {
-        reject(new Error("Mapbox unavailable"));
+        reject(new Error("Map unavailable"));
         return;
       }
-      loaded.accessToken = token;
       resolve(loaded);
     };
-    script.onerror = () => reject(new Error("Mapbox unavailable"));
+    script.onerror = () => reject(new Error("Map unavailable"));
     document.head.appendChild(script);
   });
   return loading;
 }
 
-function applyUberDayTheme(map: StudentMapboxMap) {
+function applyUberDayTheme(map: StudentMapInstance) {
   const layers = map.getStyle()?.layers ?? [];
   for (const layer of layers) {
     const id = layer.id.toLowerCase();
@@ -205,6 +221,7 @@ export function StudentMap({
   riderLocation,
   encodedPolyline,
   onMapPick,
+  onRecenterGps,
 }: {
   pickup: LatLng | null;
   pickupLabel?: string | undefined;
@@ -213,12 +230,13 @@ export function StudentMap({
   riderLocation?: LatLng | null;
   encodedPolyline: string | null;
   onMapPick?: ((coords: LatLng) => void) | undefined;
+  onRecenterGps?: (() => void) | undefined;
 }) {
   const element = useRef<HTMLDivElement | null>(null);
-  const map = useRef<StudentMapboxMap | null>(null);
-  const pickupMarker = useRef<StudentMapboxMarker | null>(null);
-  const destMarker = useRef<StudentMapboxMarker | null>(null);
-  const riderMarker = useRef<StudentMapboxMarker | null>(null);
+  const map = useRef<StudentMapInstance | null>(null);
+  const pickupMarker = useRef<StudentMapMarker | null>(null);
+  const destMarker = useRef<StudentMapMarker | null>(null);
+  const riderMarker = useRef<StudentMapMarker | null>(null);
   const onMapPickRef = useRef(onMapPick);
   const [ready, setReady] = useState(false);
   const [styleRevision, setStyleRevision] = useState(0);
@@ -232,12 +250,12 @@ export function StudentMap({
 
   useEffect(() => {
     let cancelled = false;
-    void loadMapbox()
-      .then((mapboxgl) => {
+    void loadMapLibre()
+      .then((maplibregl) => {
         if (cancelled || !element.current) return;
-        const instance = new mapboxgl.Map({
+        const instance = new maplibregl.Map({
           container: element.current,
-          style: "mapbox://styles/mapbox/navigation-day-v1",
+          style: OPENFREEMAP_LIBERTY,
           center: [4.6056, 7.7614],
           zoom: 15.5,
         });
@@ -277,13 +295,13 @@ export function StudentMap({
   }, []);
 
   useEffect(() => {
-    const mb = getWindowMapbox();
-    if (!ready || !map.current || !mb) return;
+    const ml = getWindowMapLibre();
+    if (!ready || !map.current || !ml) return;
 
     pickupMarker.current?.remove();
     pickupMarker.current = null;
     if (pickup) {
-      pickupMarker.current = new mb.Marker({
+      pickupMarker.current = new ml.Marker({
         element: createUberPinWithPill("pickup", `From ${pickupLabel || "Pickup"}`),
         anchor: "left",
       })
@@ -294,7 +312,7 @@ export function StudentMap({
     destMarker.current?.remove();
     destMarker.current = null;
     if (destination) {
-      destMarker.current = new mb.Marker({
+      destMarker.current = new ml.Marker({
         element: createUberPinWithPill("destination", `To ${destinationLabel || "Destination"}`),
         anchor: "left",
       })
@@ -407,8 +425,8 @@ export function StudentMap({
   ]);
 
   useEffect(() => {
-    const mb = getWindowMapbox();
-    if (!ready || !map.current || !mb) return;
+    const ml = getWindowMapLibre();
+    if (!ready || !map.current || !ml) return;
 
     if (!riderLocation) {
       riderMarker.current?.remove();
@@ -418,7 +436,7 @@ export function StudentMap({
 
     const lngLat: [number, number] = [riderLocation.longitude, riderLocation.latitude];
     if (!riderMarker.current) {
-      riderMarker.current = new mb.Marker({ element: createRiderMarkerElement() })
+      riderMarker.current = new ml.Marker({ element: createRiderMarkerElement() })
         .setLngLat(lngLat)
         .addTo(map.current);
     } else {
@@ -443,11 +461,7 @@ export function StudentMap({
     const next = mapStyle === "navigation" ? "satellite" : "navigation";
     mapStyleRef.current = next;
     setMapStyle(next);
-    map.current.setStyle(
-      next === "satellite"
-        ? "mapbox://styles/mapbox/satellite-streets-v12"
-        : "mapbox://styles/mapbox/navigation-day-v1",
-    );
+    map.current.setStyle(next === "satellite" ? SATELLITE_RASTER_STYLE : OPENFREEMAP_LIBERTY);
   }
 
   return (
@@ -462,27 +476,39 @@ export function StudentMap({
         <Layers size={14} />
         {mapStyle === "satellite" ? "Streets" : "Satellite"}
       </button>
-      <div className="absolute right-3 bottom-7 z-10 flex flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-md">
-        <button
-          type="button"
-          aria-label="Zoom in"
-          className="flex h-8 w-8 items-center justify-center border-b border-slate-200 text-slate-700 hover:bg-slate-100"
-          onClick={() => {
-            if (map.current) map.current.setZoom(map.current.getZoom() + 1);
-          }}
-        >
-          <Plus size={15} />
-        </button>
-        <button
-          type="button"
-          aria-label="Zoom out"
-          className="flex h-8 w-8 items-center justify-center text-slate-700 hover:bg-slate-100"
-          onClick={() => {
-            if (map.current) map.current.setZoom(map.current.getZoom() - 1);
-          }}
-        >
-          <Minus size={15} />
-        </button>
+      <div className="absolute right-3 bottom-7 z-10 flex flex-col gap-2">
+        {onRecenterGps && (
+          <button
+            type="button"
+            aria-label="Center on my location"
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-800 shadow-md hover:bg-slate-100"
+            onClick={onRecenterGps}
+          >
+            <LocateFixed size={15} />
+          </button>
+        )}
+        <div className="flex flex-col overflow-hidden rounded-lg border border-slate-200 bg-white shadow-md">
+          <button
+            type="button"
+            aria-label="Zoom in"
+            className="flex h-8 w-8 items-center justify-center border-b border-slate-200 text-slate-700 hover:bg-slate-100"
+            onClick={() => {
+              if (map.current) map.current.setZoom(map.current.getZoom() + 1);
+            }}
+          >
+            <Plus size={15} />
+          </button>
+          <button
+            type="button"
+            aria-label="Zoom out"
+            className="flex h-8 w-8 items-center justify-center text-slate-700 hover:bg-slate-100"
+            onClick={() => {
+              if (map.current) map.current.setZoom(map.current.getZoom() - 1);
+            }}
+          >
+            <Minus size={15} />
+          </button>
+        </div>
       </div>
     </div>
   );
