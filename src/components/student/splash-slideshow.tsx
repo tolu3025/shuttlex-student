@@ -11,21 +11,21 @@ type SplashSlide = {
 const STUDENT_SLIDES: SplashSlide[] = [
   {
     image: "/splash/slide-1.jpg",
-    alt: "ShuttleX Student helmet, gloves, and campus route map",
+    alt: "Student campus essentials and ride-booking map on white marble",
     title: "Get started with ShuttleX",
-    subtitle: "Fast, reliable campus bike rides around UNIOSUN.",
+    subtitle: "Hail fast, affordable rides anywhere across UNIOSUN.",
   },
   {
     image: "/splash/slide-2.jpg",
-    alt: "Campus bike rider arriving at UNIOSUN pickup gate",
+    alt: "University student hailing a campus ride on a sunlit walkway",
     title: "Pickups right at your faculty",
-    subtitle: "Request a nearby verified rider and track them live on the map.",
+    subtitle: "Tap your pickup spot and watch your ride arrive in minutes.",
   },
   {
     image: "/splash/slide-3.jpg",
-    alt: "Motorcycle handlebar phone mount showing campus bike route",
+    alt: "Student holding smartphone tracking live campus ride arrival",
     title: "Photo-verified pickup spots",
-    subtitle: "See spot photos & videos, and pay easily with wallet or cash.",
+    subtitle: "See real spot photos & videos, and pay with wallet or cash.",
   },
 ];
 
