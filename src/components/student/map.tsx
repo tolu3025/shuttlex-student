@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Layers, LocateFixed, Minus, Navigation, Plus } from "lucide-react";
+import campusBikeRoutes from "@/lib/campus/campus-bike-routes.json";
 
 interface StudentMapLayer {
   id: string;
@@ -97,6 +98,30 @@ function loadMapbox(): Promise<StudentMapboxGL> {
     document.head.appendChild(script);
   });
   return loading;
+}
+
+function addCampusNetworkLayer(map: StudentMapInstance) {
+  try {
+    if (!map.getSource("campus-bike-network")) {
+      map.addSource("campus-bike-network", { type: "geojson", data: campusBikeRoutes });
+    }
+    if (!map.getLayer("campus-bike-network-line")) {
+      map.addLayer({
+        id: "campus-bike-network-line",
+        type: "line",
+        source: "campus-bike-network",
+        layout: { "line-join": "round", "line-cap": "round" },
+        paint: {
+          "line-color": "#12965d",
+          "line-width": 2.5,
+          "line-opacity": 0.45,
+          "line-dasharray": [2, 2],
+        },
+      });
+    }
+  } catch {
+    // Ignore if map style is not ready
+  }
 }
 
 function add3DBuildingsLayer(map: StudentMapInstance) {
@@ -291,6 +316,7 @@ export function StudentMap({
           if (!cancelled) {
             applyUberDayTheme(instance);
             add3DBuildingsLayer(instance);
+            addCampusNetworkLayer(instance);
             map.current = instance;
             setReady(true);
           }
@@ -301,6 +327,7 @@ export function StudentMap({
               applyUberDayTheme(instance);
               add3DBuildingsLayer(instance);
             }
+            addCampusNetworkLayer(instance);
             setStyleRevision((r) => r + 1);
           }
         });

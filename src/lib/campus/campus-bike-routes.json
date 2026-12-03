@@ -1,0 +1,67 @@
+{
+  "type": "FeatureCollection",
+  "name": "uniosun_campus_bike_routes",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": { "name": "Main Gate to SUB Road", "surface": "paved" },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [4.6021, 7.7592],
+          [4.6034, 7.7598],
+          [4.6048, 7.7604]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "name": "SUB to Senate & Library Loop", "surface": "paved" },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [4.6048, 7.7604],
+          [4.6058, 7.7618],
+          [4.6066, 7.7611],
+          [4.6048, 7.7604]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "name": "Senate to ICT & Health Centre", "surface": "paved" },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [4.6058, 7.7618],
+          [4.6043, 7.7625],
+          [4.6051, 7.7641]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "name": "Senate to Faculty of Science", "surface": "paved" },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [4.6058, 7.7618],
+          [4.6067, 7.7626],
+          [4.6074, 7.7634]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": { "name": "Oke-Baale Junction to Main Gate", "surface": "paved" },
+      "geometry": {
+        "type": "LineString",
+        "coordinates": [
+          [4.5995, 7.7568],
+          [4.6008, 7.7580],
+          [4.6021, 7.7592]
+        ]
+      }
+    }
+  ]
+}

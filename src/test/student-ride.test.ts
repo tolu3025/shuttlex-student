@@ -11,6 +11,7 @@ import {
   haversineMeters,
 } from "@/lib/student/model";
 import { hashTripPin } from "@/lib/student/dispatch.server";
+import { findCampusBikeRoute } from "@/lib/campus/campus-router";
 
 describe("ShuttleX Student standalone app", () => {
   it("matches routes for / and /payment-success instead of falling back to not found", () => {
@@ -67,3 +68,20 @@ describe("ShuttleX Student standalone app", () => {
     expect(invalid.success).toBe(false);
   });
 });
+
+  it("routes along the QGIS campus bike network and returns null outside campus", () => {
+    const gate = CAMPUS_LANDMARKS[0]!;
+    const senate = CAMPUS_LANDMARKS[1]!;
+    const campusRoute = findCampusBikeRoute(
+      gate.latitude,
+      gate.longitude,
+      senate.latitude,
+      senate.longitude,
+    );
+    expect(campusRoute).not.toBeNull();
+    expect(campusRoute!.coordinates.length).toBeGreaterThanOrEqual(4);
+    expect(campusRoute!.encodedPolyline.length).toBeGreaterThan(5);
+
+    const outsideRoute = findCampusBikeRoute(6.5244, 3.3792, 6.4541, 3.3947);
+    expect(outsideRoute).toBeNull();
+  });

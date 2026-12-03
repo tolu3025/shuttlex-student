@@ -2,6 +2,7 @@ import { createHash, createSign, randomInt } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
+import { findCampusBikeRoute } from "@/lib/campus/campus-router";
 import { estimateDurationSeconds, haversineMeters, money, type Row } from "./model";
 
 const OFFER_TTL_MS = 45_000;
@@ -24,6 +25,15 @@ export async function computeRouteMetrics(
   durationSeconds: number;
   encodedPolyline: string | null;
 }> {
+  const campusRoute = findCampusBikeRoute(pickupLat, pickupLng, destinationLat, destinationLng);
+  if (campusRoute) {
+    return {
+      distanceMeters: campusRoute.distanceMeters,
+      durationSeconds: campusRoute.durationSeconds,
+      encodedPolyline: campusRoute.encodedPolyline,
+    };
+  }
+
   const key = process.env["GOOGLE_MAPS_API_KEY"];
   const auth = process.env["LOVABLE_API_KEY"];
 
