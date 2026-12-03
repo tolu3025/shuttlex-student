@@ -4,6 +4,8 @@ import { Layers, LocateFixed, Minus, Navigation, Plus } from "lucide-react";
 interface StudentMapLayer {
   id: string;
   type: string;
+  source?: string;
+  "source-layer"?: string;
 }
 interface StudentMapMarker {
   setLngLat(lngLat: [number, number]): StudentMapMarker;
@@ -16,8 +18,16 @@ interface StudentMapInstance {
   getZoom(): number;
   setStyle(style: string | Record<string, unknown>): void;
   getStyle(): { layers?: StudentMapLayer[] } | undefined;
+  getLayer(id: string): unknown;
   setPaintProperty(layerId: string, name: string, value: unknown): void;
-  flyTo(options: { center: [number, number]; zoom?: number }): void;
+  flyTo(options: { center: [number, number]; zoom?: number; pitch?: number; bearing?: number }): void;
+  easeTo(options: {
+    center?: [number, number];
+    zoom?: number;
+    pitch?: number;
+    bearing?: number;
+    duration?: number;
+  }): void;
   fitBounds(
     bounds: [[number, number], [number, number]],
     options?: { padding?: number; maxZoom?: number },
@@ -36,6 +46,8 @@ interface StudentMapLibreGL {
     style: string | Record<string, unknown>;
     center: [number, number];
     zoom: number;
+    pitch?: number;
+    bearing?: number;
     attributionControl?: boolean;
   }) => StudentMapInstance;
   Marker: new (options?: { element?: HTMLElement; anchor?: string }) => StudentMapMarker;
@@ -101,6 +113,32 @@ function loadMapLibre(): Promise<StudentMapLibreGL> {
     document.head.appendChild(script);
   });
   return loading;
+}
+
+function add3DBuildingsLayer(map: StudentMapInstance) {
+  try {
+    if (map.getLayer("shuttlex-3d-buildings")) return;
+    const layers = map.getStyle()?.layers ?? [];
+    const buildingLayer = layers.find(
+      (l) => l.source && (l["source-layer"] === "building" || l.id.toLowerCase().includes("building")),
+    );
+    if (!buildingLayer?.source) return;
+    map.addLayer({
+      id: "shuttlex-3d-buildings",
+      source: buildingLayer.source,
+      "source-layer": buildingLayer["source-layer"] || "building",
+      type: "fill-extrusion",
+      minzoom: 14.5,
+      paint: {
+        "fill-extrusion-color": "#cfd6d9",
+        "fill-extrusion-height": ["coalesce", ["get", "render_height"], ["get", "height"], 12],
+        "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], ["get", "min_height"], 0],
+        "fill-extrusion-opacity": 0.72,
+      },
+    });
+  } catch {
+    // Ignore if active style has no vector building source (e.g. raster satellite)
+  }
 }
 
 function applyUberDayTheme(map: StudentMapInstance) {
@@ -245,6 +283,7 @@ export function StudentMap({
   const [styleRevision, setStyleRevision] = useState(0);
   const mapStyleRef = useRef<"navigation" | "satellite">("navigation");
   const [mapStyle, setMapStyle] = useState<"navigation" | "satellite">("navigation");
+  const [is3D, setIs3D] = useState(true);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -261,10 +300,13 @@ export function StudentMap({
           style: DAY_MAP_STYLE,
           center: [4.6056, 7.7614],
           zoom: 15.5,
+          pitch: 45,
+          bearing: -12,
         });
         instance.on("load", () => {
           if (!cancelled) {
             applyUberDayTheme(instance);
+            add3DBuildingsLayer(instance);
             map.current = instance;
             setReady(true);
           }
@@ -273,6 +315,7 @@ export function StudentMap({
           if (!cancelled) {
             if (mapStyleRef.current === "navigation") {
               applyUberDayTheme(instance);
+              add3DBuildingsLayer(instance);
             }
             setStyleRevision((r) => r + 1);
           }
@@ -467,18 +510,43 @@ export function StudentMap({
     map.current.setStyle(next === "satellite" ? SATELLITE_RASTER_STYLE : DAY_MAP_STYLE);
   }
 
+  function toggle3DMode() {
+    if (!map.current) return;
+    const next = !is3D;
+    setIs3D(next);
+    map.current.easeTo({
+      pitch: next ? 48 : 0,
+      bearing: next ? -12 : 0,
+      duration: 500,
+    });
+  }
+
   return (
     <div className="relative h-full w-full overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
       <div ref={element} className="h-full w-full" aria-label="Campus ride map" />
-      <button
-        type="button"
-        aria-label={mapStyle === "satellite" ? "Switch to streets view" : "Switch to satellite view"}
-        className="absolute bottom-7 left-3 z-10 inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 shadow-md hover:bg-slate-100"
-        onClick={toggleMapStyle}
-      >
-        <Layers size={14} />
-        {mapStyle === "satellite" ? "Streets" : "Satellite"}
-      </button>
+      <div className="absolute bottom-7 left-3 z-10 flex items-center gap-2">
+        <button
+          type="button"
+          aria-label={mapStyle === "satellite" ? "Switch to streets view" : "Switch to satellite view"}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-800 shadow-md hover:bg-slate-100"
+          onClick={toggleMapStyle}
+        >
+          <Layers size={14} />
+          {mapStyle === "satellite" ? "Streets" : "Satellite"}
+        </button>
+        <button
+          type="button"
+          aria-label={is3D ? "Switch to 2D view" : "Switch to 3D navigation view"}
+          className={`inline-flex items-center rounded-lg border px-2.5 py-1.5 text-xs font-bold shadow-md ${
+            is3D
+              ? "border-slate-900 bg-slate-900 text-white"
+              : "border-slate-200 bg-white text-slate-800 hover:bg-slate-100"
+          }`}
+          onClick={toggle3DMode}
+        >
+          {is3D ? "3D" : "2D"}
+        </button>
+      </div>
       <div className="absolute right-3 bottom-7 z-10 flex flex-col gap-2">
         {onRecenterGps && (
           <button
