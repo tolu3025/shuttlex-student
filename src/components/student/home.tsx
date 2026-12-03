@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { SplashSlideshow } from "@/components/student/splash-slideshow";
 import { supabase } from "@/integrations/supabase/client";
 import {
   CAMPUS_LANDMARKS,
@@ -73,6 +74,26 @@ export function StudentHome() {
   const [depositAmount, setDepositAmount] = useState("1000");
   const [paymentMethod, setPaymentMethod] = useState<"wallet" | "cash">("wallet");
   const [view, setView] = useState<"ride" | "activity">("ride");
+  const [splash, setSplash] = useState(false);
+
+  useEffect(() => {
+    try {
+      if (window.sessionStorage.getItem("shuttlex_student_splash_seen") !== "1") {
+        setSplash(true);
+      }
+    } catch {
+      setSplash(true);
+    }
+  }, []);
+
+  const dismissSplash = () => {
+    setSplash(false);
+    try {
+      window.sessionStorage.setItem("shuttlex_student_splash_seen", "1");
+    } catch {
+      // Ignore storage errors
+    }
+  };
 
   const [pickup, setPickup] = useState<PointSelection | null>(() => {
     const first = CAMPUS_LANDMARKS[0];
@@ -545,6 +566,7 @@ export function StudentHome() {
 
   return (
     <div className="min-h-screen bg-white text-slate-900">
+      {splash && <SplashSlideshow onDone={dismissSplash} />}
       {/* Uber-style Top Navigation Bar */}
       <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b border-slate-200 bg-white px-4 sm:px-8">
         <div className="flex items-center gap-6">
