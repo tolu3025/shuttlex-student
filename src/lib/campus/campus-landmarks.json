@@ -1,0 +1,102 @@
+{
+  "type": "FeatureCollection",
+  "name": "uniosun_campus_landmarks",
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "main-gate",
+        "name": "UNIOSUN Main Gate",
+        "subtitle": "Oke-Baale Entrance",
+        "category": "gate",
+        "imageUrl": "",
+        "videoUrl": ""
+      },
+      "geometry": { "type": "Point", "coordinates": [4.6021, 7.7592] }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "senate-building",
+        "name": "Senate Building",
+        "subtitle": "Admin & Registry",
+        "category": "academic",
+        "imageUrl": "",
+        "videoUrl": ""
+      },
+      "geometry": { "type": "Point", "coordinates": [4.6058, 7.7618] }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "faculty-science",
+        "name": "Faculty of Science",
+        "subtitle": "Lecture Theatres & Labs",
+        "category": "academic",
+        "imageUrl": "",
+        "videoUrl": ""
+      },
+      "geometry": { "type": "Point", "coordinates": [4.6074, 7.7634] }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "ict-centre",
+        "name": "ICT & CBT Centre",
+        "subtitle": "Computer-Based Testing Hall",
+        "category": "academic",
+        "imageUrl": "",
+        "videoUrl": ""
+      },
+      "geometry": { "type": "Point", "coordinates": [4.6043, 7.7625] }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "university-library",
+        "name": "University Library",
+        "subtitle": "Sola Akinrinade Library",
+        "category": "facility",
+        "imageUrl": "",
+        "videoUrl": ""
+      },
+      "geometry": { "type": "Point", "coordinates": [4.6066, 7.7611] }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "student-union",
+        "name": "Student Union Building",
+        "subtitle": "SUB & Cafeteria",
+        "category": "facility",
+        "imageUrl": "",
+        "videoUrl": ""
+      },
+      "geometry": { "type": "Point", "coordinates": [4.6048, 7.7604] }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "health-centre",
+        "name": "University Health Centre",
+        "subtitle": "Campus Clinic",
+        "category": "facility",
+        "imageUrl": "",
+        "videoUrl": ""
+      },
+      "geometry": { "type": "Point", "coordinates": [4.6051, 7.7641] }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "id": "oke-baale-junction",
+        "name": "Oke-Baale Junction",
+        "subtitle": "Off-Campus Hostel Hub",
+        "category": "junction",
+        "imageUrl": "",
+        "videoUrl": ""
+      },
+      "geometry": { "type": "Point", "coordinates": [4.5995, 7.7568] }
+    }
+  ]
+}

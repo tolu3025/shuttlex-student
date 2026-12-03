@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Database } from "@/integrations/supabase/types";
+import rawLandmarks from "@/lib/campus/campus-landmarks.json";
 
 export type Row<T extends keyof Database["public"]["Tables"]> =
   Database["public"]["Tables"][T]["Row"];
@@ -43,72 +44,58 @@ export interface CampusLandmark {
   id: string;
   name: string;
   subtitle: string;
+  category?: string;
+  imageUrl?: string;
+  videoUrl?: string;
   latitude: number;
   longitude: number;
 }
 
+interface RawLandmarkFeature {
+  properties?: {
+    id?: string;
+    name?: string;
+    subtitle?: string;
+    category?: string;
+    imageUrl?: string;
+    videoUrl?: string;
+  };
+  geometry?: {
+    type?: string;
+    coordinates?: number[];
+  };
+}
+
 /**
- * Curated Osun State University (UNIOSUN) Osogbo Main Campus landmarks
- * centered around [7.7614, 4.6056].
+ * Loads curated UNIOSUN campus landmarks from QGIS-compatible GeoJSON (`campus-landmarks.json`),
+ * supporting custom photo (`imageUrl`) and video (`videoUrl`) references per spot.
  */
-export const CAMPUS_LANDMARKS: CampusLandmark[] = [
-  {
-    id: "main-gate",
-    name: "UNIOSUN Main Gate",
-    subtitle: "Oke-Baale Entrance",
-    latitude: 7.7592,
-    longitude: 4.6021,
-  },
-  {
-    id: "senate-building",
-    name: "Senate Building",
-    subtitle: "Admin & Registry",
-    latitude: 7.7618,
-    longitude: 4.6058,
-  },
-  {
-    id: "faculty-science",
-    name: "Faculty of Science",
-    subtitle: "Lecture Theatres & Labs",
-    latitude: 7.7634,
-    longitude: 4.6074,
-  },
-  {
-    id: "ict-centre",
-    name: "ICT & CBT Centre",
-    subtitle: "Computer-Based Testing Hall",
-    latitude: 7.7625,
-    longitude: 4.6043,
-  },
-  {
-    id: "university-library",
-    name: "University Library",
-    subtitle: "Sola Akinrinade Library",
-    latitude: 7.7611,
-    longitude: 4.6066,
-  },
-  {
-    id: "student-union",
-    name: "Student Union Building",
-    subtitle: "SUB & Cafeteria",
-    latitude: 7.7604,
-    longitude: 4.6048,
-  },
-  {
-    id: "health-centre",
-    name: "University Health Centre",
-    subtitle: "Campus Clinic",
-    latitude: 7.7641,
-    longitude: 4.6051,
-  },
-  {
-    id: "oke-baale-junction",
-    name: "Oke-Baale Junction",
-    subtitle: "Off-Campus Hostel Hub",
-    latitude: 7.7568,
-    longitude: 4.5995,
-  },
-];
+export const CAMPUS_LANDMARKS: CampusLandmark[] = (
+  (rawLandmarks as { features?: RawLandmarkFeature[] }).features ?? []
+)
+  .map((f, idx) => {
+    const coords = f.geometry?.coordinates;
+    const p = f.properties;
+    if (
+      !coords ||
+      typeof coords[0] !== "number" ||
+      typeof coords[1] !== "number" ||
+      !p?.name
+    ) {
+      return null;
+    }
+    return {
+      id: p.id || `landmark-${idx}`,
+      name: p.name,
+      subtitle: p.subtitle || "",
+      category: p.category || "landmark",
+      imageUrl: p.imageUrl || "",
+      videoUrl: p.videoUrl || "",
+      latitude: coords[1],
+      longitude: coords[0],
+    };
+  })
+  .filter((item): item is NonNullable<typeof item> => item !== null);
 
 export const STUDENT_ACTIVE_STATUSES = [
   "REQUESTED",

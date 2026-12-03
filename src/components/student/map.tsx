@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Layers, LocateFixed, Minus, Navigation, Plus } from "lucide-react";
 import campusBikeRoutes from "@/lib/campus/campus-bike-routes.json";
+import { CAMPUS_LANDMARKS, type CampusLandmark } from "@/lib/student/model";
 
 interface StudentMapLayer {
   id: string;
@@ -272,6 +273,7 @@ export function StudentMap({
   encodedPolyline,
   onMapPick,
   onRecenterGps,
+  onSelectLandmark,
 }: {
   pickup: LatLng | null;
   pickupLabel?: string | undefined;
@@ -281,13 +283,16 @@ export function StudentMap({
   encodedPolyline: string | null;
   onMapPick?: ((coords: LatLng) => void) | undefined;
   onRecenterGps?: (() => void) | undefined;
+  onSelectLandmark?: ((landmark: CampusLandmark) => void) | undefined;
 }) {
   const element = useRef<HTMLDivElement | null>(null);
   const map = useRef<StudentMapInstance | null>(null);
   const pickupMarker = useRef<StudentMapMarker | null>(null);
   const destMarker = useRef<StudentMapMarker | null>(null);
   const riderMarker = useRef<StudentMapMarker | null>(null);
+  const landmarkMarkers = useRef<StudentMapMarker[]>([]);
   const onMapPickRef = useRef(onMapPick);
+  const onSelectLandmarkRef = useRef(onSelectLandmark);
   const [ready, setReady] = useState(false);
   const [styleRevision, setStyleRevision] = useState(0);
   const mapStyleRef = useRef<"navigation" | "satellite">("navigation");
@@ -298,6 +303,10 @@ export function StudentMap({
   useEffect(() => {
     onMapPickRef.current = onMapPick;
   }, [onMapPick]);
+
+  useEffect(() => {
+    onSelectLandmarkRef.current = onSelectLandmark;
+  }, [onSelectLandmark]);
 
   useEffect(() => {
     let cancelled = false;
@@ -346,10 +355,38 @@ export function StudentMap({
       pickupMarker.current?.remove();
       destMarker.current?.remove();
       riderMarker.current?.remove();
+      for (const lm of landmarkMarkers.current) lm.remove();
+      landmarkMarkers.current = [];
       map.current?.remove();
       map.current = null;
     };
   }, []);
+
+  // Render clickable campus landmark pins so students can inspect spot photo/video references
+  useEffect(() => {
+    const mb = getWindowMapbox();
+    if (!ready || !map.current || !mb) return;
+    for (const lm of landmarkMarkers.current) lm.remove();
+    landmarkMarkers.current = CAMPUS_LANDMARKS.map((landmark) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.title = `${landmark.name} — View photo & video`;
+      btn.style.width = "14px";
+      btn.style.height = "14px";
+      btn.style.borderRadius = "50%";
+      btn.style.background = landmark.imageUrl || landmark.videoUrl ? "#12965d" : "#64748b";
+      btn.style.border = "2px solid #ffffff";
+      btn.style.boxShadow = "0 2px 6px rgba(15,23,42,0.35)";
+      btn.style.cursor = "pointer";
+      btn.onclick = (ev) => {
+        ev.stopPropagation();
+        onSelectLandmarkRef.current?.(landmark);
+      };
+      return new mb.Marker({ element: btn })
+        .setLngLat([landmark.longitude, landmark.latitude])
+        .addTo(map.current!);
+    });
+  }, [ready]);
 
   useEffect(() => {
     const mb = getWindowMapbox();

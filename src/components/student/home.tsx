@@ -26,6 +26,7 @@ import { Input } from "@/components/ui/input";
 import { supabase } from "@/integrations/supabase/client";
 import {
   CAMPUS_LANDMARKS,
+  type CampusLandmark,
   calculateFareKobo,
   estimateDurationSeconds,
   haversineMeters,
@@ -49,6 +50,7 @@ import {
 } from "@/lib/student/student.functions";
 import { StudentAuth } from "./auth";
 import { StudentMap, type LatLng } from "./map";
+import { SpotReferenceModal } from "./spot-reference";
 
 interface PointSelection {
   label: string;
@@ -85,6 +87,7 @@ export function StudentHome() {
       : null;
   });
   const [pickingMode, setPickingMode] = useState<"pickup" | "destination" | null>(null);
+  const [inspectedSpot, setInspectedSpot] = useState<CampusLandmark | null>(null);
   const [searchField, setSearchField] = useState<"pickup" | "destination" | null>(null);
   const [placeQuery, setPlaceQuery] = useState("");
   const [placeResults, setPlaceResults] = useState<
@@ -830,6 +833,19 @@ export function StudentHome() {
                     >
                       Tap map
                     </button>
+                    {CAMPUS_LANDMARKS.find((l) => l.name === pickup?.label) && (
+                      <button
+                        type="button"
+                        className="font-semibold text-primary hover:underline"
+                        onClick={() =>
+                          setInspectedSpot(
+                            CAMPUS_LANDMARKS.find((l) => l.name === pickup?.label) ?? null,
+                          )
+                        }
+                      >
+                        Photo/Video
+                      </button>
+                    )}
                   </div>
                 </div>
                 <div className="relative flex items-center rounded-lg bg-slate-100 px-3">
@@ -1336,6 +1352,7 @@ export function StudentHome() {
               encodedPolyline={routeQuery.data?.encodedPolyline ?? null}
               onMapPick={pickingMode ? handleMapPick : undefined}
               onRecenterGps={activeRide ? undefined : useCurrentGpsForPickup}
+              onSelectLandmark={(lm) => setInspectedSpot(lm)}
             />
           </section>
         </main>
@@ -1408,6 +1425,33 @@ export function StudentHome() {
             </div>
           </div>
         </div>
+      )}
+
+      {inspectedSpot && (
+        <SpotReferenceModal
+          spot={inspectedSpot}
+          onClose={() => setInspectedSpot(null)}
+          onSetPickup={
+            activeRide
+              ? undefined
+              : () =>
+                  setPickup({
+                    label: inspectedSpot.name,
+                    latitude: inspectedSpot.latitude,
+                    longitude: inspectedSpot.longitude,
+                  })
+          }
+          onSetDestination={
+            activeRide
+              ? undefined
+              : () =>
+                  setDestination({
+                    label: inspectedSpot.name,
+                    latitude: inspectedSpot.latitude,
+                    longitude: inspectedSpot.longitude,
+                  })
+          }
+        />
       )}
 
       {showSignIn && (
