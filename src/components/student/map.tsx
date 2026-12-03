@@ -16,7 +16,7 @@ interface StudentMapInstance {
   setCenter(center: [number, number]): void;
   setZoom(zoom: number): void;
   getZoom(): number;
-  setStyle(style: string | Record<string, unknown>): void;
+  setStyle(style: string): void;
   getStyle(): { layers?: StudentMapLayer[] } | undefined;
   getLayer(id: string): unknown;
   setPaintProperty(layerId: string, name: string, value: unknown): void;
@@ -40,10 +40,11 @@ interface StudentMapInstance {
   on(event: string, cb: (e: { lngLat?: { lng: number; lat: number } }) => void): void;
   remove(): void;
 }
-interface StudentMapLibreGL {
+interface StudentMapboxGL {
+  accessToken: string;
   Map: new (options: {
     container: HTMLElement;
-    style: string | Record<string, unknown>;
+    style: string;
     center: [number, number];
     zoom: number;
     pitch?: number;
@@ -53,63 +54,46 @@ interface StudentMapLibreGL {
   Marker: new (options?: { element?: HTMLElement; anchor?: string }) => StudentMapMarker;
 }
 
-const GEOAPIFY_KEY = import.meta.env["VITE_GEOAPIFY_API_KEY"];
-const DAY_MAP_STYLE = GEOAPIFY_KEY
-  ? `https://maps.geoapify.com/v1/styles/osm-bright/style.json?apiKey=${encodeURIComponent(GEOAPIFY_KEY)}`
-  : "https://tiles.openfreemap.org/styles/liberty";
-const SATELLITE_RASTER_STYLE: Record<string, unknown> = {
-  version: 8,
-  sources: {
-    "esri-satellite": {
-      type: "raster",
-      tiles: [
-        "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-      ],
-      tileSize: 256,
-      attribution: "Tiles © Esri",
-    },
-  },
-  layers: [
-    {
-      id: "esri-satellite-layer",
-      type: "raster",
-      source: "esri-satellite",
-      minzoom: 0,
-      maxzoom: 19,
-    },
-  ],
-};
+const MAPBOX_NAVIGATION_STYLE = "mapbox://styles/mapbox/navigation-day-v1";
+const MAPBOX_SATELLITE_STYLE = "mapbox://styles/mapbox/satellite-streets-v12";
 
-function getWindowMapLibre(): StudentMapLibreGL | undefined {
-  return (window as unknown as { maplibregl?: StudentMapLibreGL }).maplibregl;
+function getWindowMapbox(): StudentMapboxGL | undefined {
+  return (window as unknown as { mapboxgl?: StudentMapboxGL }).mapboxgl;
 }
 
-let loading: Promise<StudentMapLibreGL> | null = null;
-function loadMapLibre(): Promise<StudentMapLibreGL> {
+let loading: Promise<StudentMapboxGL> | null = null;
+function loadMapbox(): Promise<StudentMapboxGL> {
   if (loading) return loading;
-  loading = new Promise<StudentMapLibreGL>((resolve, reject) => {
-    const existing = getWindowMapLibre();
+  loading = new Promise<StudentMapboxGL>((resolve, reject) => {
+    const token = import.meta.env["VITE_MAPBOX_ACCESS_TOKEN"];
+    if (!token) {
+      reject(new Error("Mapbox access token (VITE_MAPBOX_ACCESS_TOKEN) is not configured."));
+      return;
+    }
+    const existing = getWindowMapbox();
     if (existing) {
+      existing.accessToken = token;
       resolve(existing);
       return;
     }
     const css = document.createElement("link");
     css.rel = "stylesheet";
-    css.href = "https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css";
+    css.href = "https://api.mapbox.com/mapbox-gl-js/v3.9.4/mapbox-gl.css";
     document.head.appendChild(css);
 
     const script = document.createElement("script");
-    script.src = "https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js";
+    script.src = "https://api.mapbox.com/mapbox-gl-js/v3.9.4/mapbox-gl.js";
     script.async = true;
     script.onload = () => {
-      const loaded = getWindowMapLibre();
+      const loaded = getWindowMapbox();
       if (!loaded) {
-        reject(new Error("Map unavailable"));
+        reject(new Error("Mapbox unavailable"));
         return;
       }
+      loaded.accessToken = token;
       resolve(loaded);
     };
-    script.onerror = () => reject(new Error("Map unavailable"));
+    script.onerror = () => reject(new Error("Mapbox unavailable"));
     document.head.appendChild(script);
   });
   return loading;
@@ -131,13 +115,13 @@ function add3DBuildingsLayer(map: StudentMapInstance) {
       minzoom: 14.5,
       paint: {
         "fill-extrusion-color": "#cfd6d9",
-        "fill-extrusion-height": ["coalesce", ["get", "render_height"], ["get", "height"], 12],
-        "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], ["get", "min_height"], 0],
+        "fill-extrusion-height": ["coalesce", ["get", "height"], 12],
+        "fill-extrusion-base": ["coalesce", ["get", "min_height"], 0],
         "fill-extrusion-opacity": 0.72,
       },
     });
   } catch {
-    // Ignore if active style has no vector building source (e.g. raster satellite)
+    // Ignore if active style has no vector building source
   }
 }
 
@@ -292,12 +276,12 @@ export function StudentMap({
 
   useEffect(() => {
     let cancelled = false;
-    void loadMapLibre()
-      .then((maplibregl) => {
+    void loadMapbox()
+      .then((mapboxgl) => {
         if (cancelled || !element.current) return;
-        const instance = new maplibregl.Map({
+        const instance = new mapboxgl.Map({
           container: element.current,
-          style: DAY_MAP_STYLE,
+          style: MAPBOX_NAVIGATION_STYLE,
           center: [4.6056, 7.7614],
           zoom: 15.5,
           pitch: 45,
@@ -341,13 +325,13 @@ export function StudentMap({
   }, []);
 
   useEffect(() => {
-    const ml = getWindowMapLibre();
-    if (!ready || !map.current || !ml) return;
+    const mb = getWindowMapbox();
+    if (!ready || !map.current || !mb) return;
 
     pickupMarker.current?.remove();
     pickupMarker.current = null;
     if (pickup) {
-      pickupMarker.current = new ml.Marker({
+      pickupMarker.current = new mb.Marker({
         element: createUberPinWithPill("pickup", `From ${pickupLabel || "Pickup"}`),
         anchor: "left",
       })
@@ -358,7 +342,7 @@ export function StudentMap({
     destMarker.current?.remove();
     destMarker.current = null;
     if (destination) {
-      destMarker.current = new ml.Marker({
+      destMarker.current = new mb.Marker({
         element: createUberPinWithPill("destination", `To ${destinationLabel || "Destination"}`),
         anchor: "left",
       })
@@ -471,8 +455,8 @@ export function StudentMap({
   ]);
 
   useEffect(() => {
-    const ml = getWindowMapLibre();
-    if (!ready || !map.current || !ml) return;
+    const mb = getWindowMapbox();
+    if (!ready || !map.current || !mb) return;
 
     if (!riderLocation) {
       riderMarker.current?.remove();
@@ -482,7 +466,7 @@ export function StudentMap({
 
     const lngLat: [number, number] = [riderLocation.longitude, riderLocation.latitude];
     if (!riderMarker.current) {
-      riderMarker.current = new ml.Marker({ element: createRiderMarkerElement() })
+      riderMarker.current = new mb.Marker({ element: createRiderMarkerElement() })
         .setLngLat(lngLat)
         .addTo(map.current);
     } else {
@@ -495,9 +479,7 @@ export function StudentMap({
       <div className="flex h-full min-h-[340px] flex-col items-center justify-center rounded-xl bg-slate-100 p-6 text-center">
         <Navigation className="text-slate-900" size={28} />
         <strong className="mt-2 text-sm text-slate-900">UNIOSUN Campus Map</strong>
-        <p className="mt-1 text-xs text-slate-500">
-          Select pickup and destination landmarks on the left to preview your trip.
-        </p>
+        <p className="mt-1 text-xs text-slate-500">{error}</p>
       </div>
     );
   }
@@ -507,7 +489,9 @@ export function StudentMap({
     const next = mapStyle === "navigation" ? "satellite" : "navigation";
     mapStyleRef.current = next;
     setMapStyle(next);
-    map.current.setStyle(next === "satellite" ? SATELLITE_RASTER_STYLE : DAY_MAP_STYLE);
+    map.current.setStyle(
+      next === "satellite" ? MAPBOX_SATELLITE_STYLE : MAPBOX_NAVIGATION_STYLE,
+    );
   }
 
   function toggle3DMode() {
